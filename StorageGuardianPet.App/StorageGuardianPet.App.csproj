@@ -1,0 +1,48 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <UseSystemDrawing>true</UseSystemDrawing>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>StorageGuardianPet</RootNamespace>
+    <AssemblyName>硬盘桌面助手</AssemblyName>
+    <Product>硬盘桌面助手</Product>
+    <Description>Storage Guardian Pet 十主题视觉便携版</Description>
+    <Company>Storage Guardian Pet</Company>
+    <Version>0.9.3</Version>
+    <FileVersion>0.9.3.0</FileVersion>
+    <ApplicationIcon>Resources\StorageGuardianPet.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <PublishTrimmed>false</PublishTrimmed>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <!-- 主界面由 WPF 管理 DPI；WinForms 仅用于 NotifyIcon。 -->
+    <NoWarn>$(NoWarn);WFAC010</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\StorageGuardianPet.Core\StorageGuardianPet.Core.csproj"
+                      SkipGetTargetFrameworkProperties="true" />
+    <EmbeddedResource Include="Resources\MonitorService.bin"
+                      LogicalName="StorageGuardianPet.Embedded.MonitorService" />
+    <Resource Include="Resources\Themes\pet-*.png" />
+    <Resource Include="Resources\Themes\brand-app-icon.png" />
+    <Resource Include="Resources\Themes\tray-app-icon.png" />
+    <Resource Include="Resources\StorageGuardianPet.ico" />
+    <Resource Include="Resources\StorageGuardianPetTray.ico" />
+    <!-- 报表模块先独立编译，再作为程序集引用；避免当前离线 SDK 在嵌套项目还原时失败。 -->
+    <Reference Include="StorageGuardianPet.Reporting">
+      <HintPath>..\StorageGuardianPet.Reporting\bin\Release\net8.0\StorageGuardianPet.Reporting.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <PackageReference Include="MailKit" Version="4.17.0" />
+  </ItemGroup>
+</Project>

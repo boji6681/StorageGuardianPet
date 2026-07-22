@@ -1,0 +1,31 @@
+<Application x:Class="StorageGuardianPet.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             ShutdownMode="OnExplicitShutdown">
+    <Application.Resources>
+        <!-- 默认值与樱花粉云朵主题一致；ThemeManager 启动后会原位替换这些动态资源。 -->
+        <SolidColorBrush x:Key="ThemePanelBrush" Color="#FFF7FA" />
+        <SolidColorBrush x:Key="ThemeSurfaceBrush" Color="#FFFFFF" />
+        <SolidColorBrush x:Key="ThemeSurfaceAltBrush" Color="#FCE5EE" />
+        <SolidColorBrush x:Key="ThemeSurfaceSubtleBrush" Color="#12E76598" />
+        <SolidColorBrush x:Key="ThemePrimaryBrush" Color="#E76598" />
+        <SolidColorBrush x:Key="ThemePrimaryHoverBrush" Color="#C94D80" />
+        <SolidColorBrush x:Key="ThemePrimarySoftBrush" Color="#28E76598" />
+        <SolidColorBrush x:Key="ThemeAccentBrush" Color="#6E9FE9" />
+        <SolidColorBrush x:Key="ThemeAccentSoftBrush" Color="#256E9FE9" />
+        <SolidColorBrush x:Key="ThemeTextBrush" Color="#4C2A39" />
+        <SolidColorBrush x:Key="ThemeMutedTextBrush" Color="#836A75" />
+        <SolidColorBrush x:Key="ThemeSecondaryTextBrush" Color="#C74C2A39" />
+        <SolidColorBrush x:Key="ThemeBorderBrush" Color="#EDBED0" />
+        <SolidColorBrush x:Key="ThemeDividerBrush" Color="#B8EDBED0" />
+        <SolidColorBrush x:Key="ThemeReadBrush" Color="#2EAAA0" />
+        <SolidColorBrush x:Key="ThemeWriteBrush" Color="#E78045" />
+        <SolidColorBrush x:Key="ThemeHealthBrush" Color="#6E9F49" />
+        <SolidColorBrush x:Key="ThemeHealthSoftBrush" Color="#246E9F49" />
+        <SolidColorBrush x:Key="ThemeWarningBrush" Color="#D94E5C" />
+        <SolidColorBrush x:Key="ThemeWarningSoftBrush" Color="#2BD94E5C" />
+        <SolidColorBrush x:Key="ThemeWarningTextBrush" Color="#943541" />
+        <Color x:Key="ThemeShadowColor">#708A6072</Color>
+        <Color x:Key="ThemePetGlowColor">#8AE76598</Color>
+    </Application.Resources>
+</Application>

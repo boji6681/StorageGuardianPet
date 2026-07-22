@@ -1,0 +1,648 @@
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
+using System.Windows;
+using System.Windows.Threading;
+using StorageGuardianPet.Core.Models;
+using StorageGuardianPet.Core.Services;
+
+namespace StorageGuardianPet.ViewModels;
+
+/// <summary>
+/// 桌宠悬停面板视图模型。基础卷信息来自当前用户进程，真实 I/O 来自后台服务。
+/// </summary>
+public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
+{
+    private readonly SystemPreviewService _systemPreviewService;
+    private readonly MonitorPipeClient _monitorClient;
+    private readonly DispatcherTimer _clockTimer;
+    private readonly CancellationTokenSource _stopping = new();
+    private int _tickCount;
+    private int _snapshotRequestRunning;
+    private int _volumeRefreshRunning;
+    private int _volumeRefreshPending;
+    private string _currentTimeText = string.Empty;
+    private string _computerUptimeText = string.Empty;
+    private IReadOnlyList<VolumePreview> _volumes = Array.Empty<VolumePreview>();
+    private VolumePreview? _selectedVolume;
+    private string? _selectedVolumeId;
+    private bool _applyingVolumeRefresh;
+    private MonitorSnapshot _monitorSnapshot = MonitorSnapshot.Unavailable(
+        "starting",
+        "正在连接后台监控服务");
+    private IReadOnlyList<ApplicationRankingItem> _rankingItems =
+        Array.Empty<ApplicationRankingItem>();
+    private bool _showReadRanking = true;
+    private bool _isWriteWarning;
+    private bool _isAutoStartEnabled;
+    private string? _monitorIntegrationStatus;
+    private string? _petActivityText;
+    private string? _activityVolumeId;
+    private long _lastActivityReadBytes = -1;
+    private long _lastActivityWriteBytes = -1;
+
+    public PetViewModel(
+        SystemPreviewService systemPreviewService,
+        MonitorPipeClient monitorClient,
+        bool isAutoStartEnabled)
+    {
+        _systemPreviewService = systemPreviewService;
+        _monitorClient = monitorClient;
+        MachineName = _systemPreviewService.MachineName;
+        _isAutoStartEnabled = isAutoStartEnabled;
+
+        RefreshSnapshot();
+        _clockTimer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromSeconds(1)
+        };
+        _clockTimer.Tick += OnClockTick;
+        _clockTimer.Start();
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public event Action<string>? WriteWarningActivated;
+
+    public string MachineName { get; }
+
+    public string CurrentTimeText
+    {
+        get => _currentTimeText;
+        private set => SetField(ref _currentTimeText, value);
+    }
+
+    public string ComputerUptimeText
+    {
+        get => _computerUptimeText;
+        private set => SetField(ref _computerUptimeText, value);
+    }
+
+    public IReadOnlyList<VolumePreview> Volumes
+    {
+        get => _volumes;
+        private set
+        {
+            if (SetField(ref _volumes, value))
+            {
+                OnPropertyChanged(nameof(VolumeCountText));
+            }
+        }
+    }
+
+    public VolumePreview? SelectedVolume
+    {
+        get => _selectedVolume;
+        set
+        {
+            if (!SetField(ref _selectedVolume, value))
+            {
+                return;
+            }
+
+            OnPropertyChanged(nameof(SelectedVolumeName));
+            OnPropertyChanged(nameof(SelectedVolumeCapacityText));
+            OnPropertyChanged(nameof(SelectedVolumeSelectorLabel));
+            NotifySelectedDiskProperties();
+            UpdateSelectedVolumeStatistics();
+        }
+    }
+
+    /// <summary>
+    /// 选择器使用稳定盘符绑定，避免定时重建 VolumePreview 对象时丢失用户选择。
+    /// </summary>
+    public string? SelectedVolumeId
+    {
+        get => _selectedVolumeId;
+        set
+        {
+            var normalized = string.IsNullOrWhiteSpace(value)
+                ? null
+                : value.Trim().TrimEnd('\\').ToUpperInvariant();
+            if (_applyingVolumeRefresh && normalized is null)
+            {
+                return;
+            }
+
+            if (!SetField(ref _selectedVolumeId, normalized))
+            {
+                return;
+            }
+
+            SelectedVolume = Volumes.FirstOrDefault(item =>
+                string.Equals(item.Id, normalized, StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
+    public IReadOnlyList<ApplicationRankingItem> RankingItems
+    {
+        get => _rankingItems;
+        private set
+        {
+            if (!SetField(ref _rankingItems, value))
+            {
+                return;
+            }
+
+            OnPropertyChanged(nameof(RankingListVisibility));
+            OnPropertyChanged(nameof(RankingEmptyVisibility));
+        }
+    }
+
+    public string VolumeCountText => $"{Volumes.Count} 个可用卷";
+
+    public string SelectedVolumeName => SelectedVolume?.DisplayName ?? "没有检测到可用磁盘";
+
+    public string SelectedVolumeCapacityText =>
+        SelectedVolume?.CapacityText ?? "插入磁盘后将在这里显示容量信息";
+
+    public string SelectedVolumeSelectorLabel => SelectedVolume?.SelectorLabel ?? "--";
+
+    public string SelectedPhysicalDiskText
+    {
+        get
+        {
+            var disk = FindSelectedIoVolume()?.PhysicalDisk;
+            if (disk is null)
+            {
+                return "物理磁盘信息正在读取或设备未提供";
+            }
+
+            var powerOn = disk.PowerOnHours is long hours
+                ? $"通电 {hours:N0} 小时"
+                : "通电时间未提供";
+            return $"{disk.Model} · {powerOn}";
+        }
+    }
+
+    public string SelectedDiskConnectionText
+    {
+        get
+        {
+            var disk = FindSelectedIoVolume()?.PhysicalDisk;
+            return disk is null ? "类型 --" : $"{disk.BusType} · {disk.MediaType}";
+        }
+    }
+
+    public string SelectedDiskTemperatureText =>
+        FindSelectedIoVolume()?.PhysicalDisk?.TemperatureCelsius is int temperature
+            ? $"{temperature}°C"
+            : "温度 --";
+
+    public string SelectedDiskHealthText
+    {
+        get
+        {
+            var disk = FindSelectedIoVolume()?.PhysicalDisk;
+            if (disk is null)
+            {
+                return "健康 --";
+            }
+
+            var state = disk.HealthState switch
+            {
+                DiskHealthState.Healthy => "健康",
+                DiskHealthState.Warning => "警告",
+                DiskHealthState.Unhealthy => "异常",
+                _ => "未知"
+            };
+            return disk.WearPercent is >= 0 and <= 100
+                ? $"{state} {100 - disk.WearPercent.Value}%"
+                : state;
+        }
+    }
+
+    public string TodayReadText
+    {
+        get
+        {
+            var volume = FindSelectedIoVolume();
+            return _monitorSnapshot.IsMonitoring ? ByteSizeFormatter.Format(volume?.ReadBytes ?? 0) : "--";
+        }
+    }
+
+    public string TodayWriteText
+    {
+        get
+        {
+            var volume = FindSelectedIoVolume();
+            return _monitorSnapshot.IsMonitoring ? ByteSizeFormatter.Format(volume?.WriteBytes ?? 0) : "--";
+        }
+    }
+
+    public string CumulativeReadText
+    {
+        get
+        {
+            var volume = FindSelectedIoVolume();
+            return _monitorSnapshot.IsMonitoring
+                ? ByteSizeFormatter.Format(volume?.CumulativeReadBytes ?? 0)
+                : "--";
+        }
+    }
+
+    public string CumulativeWriteText
+    {
+        get
+        {
+            var volume = FindSelectedIoVolume();
+            return _monitorSnapshot.IsMonitoring
+                ? ByteSizeFormatter.Format(volume?.CumulativeWriteBytes ?? 0)
+                : "--";
+        }
+    }
+
+    public string RankingModeText => _showReadRanking ? "读取量 Top 5" : "写入量 Top 5";
+
+    public bool IsAutoStartEnabled => _isAutoStartEnabled;
+
+    public string AutoStartButtonText => _isAutoStartEnabled ? "自启 已开" : "开机自启";
+
+    public bool IsWriteWarning => _isWriteWarning;
+
+    public Visibility WriteWarningVisibility =>
+        _isWriteWarning ? Visibility.Visible : Visibility.Collapsed;
+
+    public string WriteWarningText =>
+        $"今日总写入异常：{ByteSizeFormatter.Format(StorageWarningEvaluator.GetDailyWriteBytes(_monitorSnapshot))}";
+
+    public string PetActivityText => _petActivityText ?? string.Empty;
+
+    public Visibility PetActivityVisibility =>
+        string.IsNullOrWhiteSpace(_petActivityText) || _isWriteWarning
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+
+    public string PetToolTipText => _isWriteWarning
+        ? WriteWarningText + " · 悬停查看详情"
+        : string.IsNullOrWhiteSpace(_petActivityText)
+            ? "拖动改变位置 · 悬停查看状态 · 右键切换主题"
+            : _petActivityText + " · 悬停查看当前硬盘详情";
+
+    public string RankingEmptyDescription
+    {
+        get
+        {
+            if (!_monitorSnapshot.IsMonitoring)
+            {
+                return EffectiveMonitorStatus;
+            }
+
+            return $"正在等待 {SelectedVolumeSelectorLabel} 产生新的{(_showReadRanking ? "读取" : "写入")}活动";
+        }
+    }
+
+    public string MonitorStatusText => EffectiveMonitorStatus;
+
+    /// <summary>
+    /// 正常监控时隐藏底部状态条；只有自动配置、离线或错误时才显示。
+    /// </summary>
+    public Visibility MonitorStatusVisibility =>
+        _monitorSnapshot.IsMonitoring ? Visibility.Collapsed : Visibility.Visible;
+
+    private string EffectiveMonitorStatus => _monitorSnapshot.IsMonitoring
+        ? _monitorSnapshot.StatusMessage
+        : _monitorIntegrationStatus ?? _monitorSnapshot.StatusMessage;
+
+    public Visibility RankingListVisibility =>
+        RankingItems.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility RankingEmptyVisibility =>
+        RankingItems.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public void RefreshSnapshot()
+    {
+        CurrentTimeText = BeijingTime.Now.ToString("yyyy-MM-dd  HH:mm:ss");
+        ComputerUptimeText = "开机 " + SystemUptimeFormatter.Format(SystemUptimeFormatter.GetCurrent());
+        if (Volumes.Count == 0)
+        {
+            ApplyRefreshedVolumes(_systemPreviewService.GetReadyVolumes());
+        }
+        else
+        {
+            _ = RefreshVolumesAsync();
+        }
+        _ = RefreshMonitorSnapshotAsync();
+    }
+
+    /// <summary>
+    /// Windows 检测到磁盘插拔时立即刷新。若扫描正在进行，记录一次待处理刷新，
+    /// 避免设备事件恰好到来时被并发保护直接丢弃。
+    /// </summary>
+    public void RequestVolumeRefresh()
+    {
+        Interlocked.Exchange(ref _volumeRefreshPending, 1);
+        _ = RefreshVolumesAsync();
+    }
+
+    public void SetAutoStartEnabled(bool enabled)
+    {
+        if (_isAutoStartEnabled == enabled)
+        {
+            return;
+        }
+
+        _isAutoStartEnabled = enabled;
+        OnPropertyChanged(nameof(IsAutoStartEnabled));
+        OnPropertyChanged(nameof(AutoStartButtonText));
+    }
+
+    public void SetMonitorIntegrationStatus(string? message)
+    {
+        _monitorIntegrationStatus = string.IsNullOrWhiteSpace(message) ? null : message;
+        OnPropertyChanged(nameof(MonitorStatusText));
+        OnPropertyChanged(nameof(MonitorStatusVisibility));
+        OnPropertyChanged(nameof(RankingEmptyDescription));
+    }
+
+    public void ShowReadRanking()
+    {
+        if (_showReadRanking)
+        {
+            return;
+        }
+
+        _showReadRanking = true;
+        OnPropertyChanged(nameof(RankingModeText));
+        UpdateSelectedVolumeStatistics();
+    }
+
+    public void SelectVolume(string volumeId)
+    {
+        if (string.IsNullOrWhiteSpace(volumeId))
+        {
+            return;
+        }
+
+        var normalized = volumeId.Trim().TrimEnd('\\').ToUpperInvariant();
+        if (Volumes.Any(item => string.Equals(
+                item.Id,
+                normalized,
+                StringComparison.OrdinalIgnoreCase)))
+        {
+            SelectedVolumeId = normalized;
+        }
+    }
+
+    public void ShowWriteRanking()
+    {
+        if (!_showReadRanking)
+        {
+            return;
+        }
+
+        _showReadRanking = false;
+        OnPropertyChanged(nameof(RankingModeText));
+        UpdateSelectedVolumeStatistics();
+    }
+
+    public void Dispose()
+    {
+        _clockTimer.Stop();
+        _clockTimer.Tick -= OnClockTick;
+        _stopping.Cancel();
+        _stopping.Dispose();
+    }
+
+    private void OnClockTick(object? sender, EventArgs e)
+    {
+        CurrentTimeText = BeijingTime.Now.ToString("yyyy-MM-dd  HH:mm:ss");
+        ComputerUptimeText = "开机 " + SystemUptimeFormatter.Format(SystemUptimeFormatter.GetCurrent());
+
+        _tickCount++;
+        if (_tickCount % 2 == 0)
+        {
+            _ = RefreshMonitorSnapshotAsync();
+        }
+
+        if (_tickCount % 10 == 0)
+        {
+            _ = RefreshVolumesAsync();
+        }
+    }
+
+    private async Task RefreshMonitorSnapshotAsync()
+    {
+        if (Interlocked.Exchange(ref _snapshotRequestRunning, 1) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            var snapshot = await _monitorClient.GetSnapshotAsync(
+                TimeSpan.FromMilliseconds(650),
+                _stopping.Token);
+            _monitorSnapshot = snapshot;
+            UpdateSelectedVolumeStatistics();
+        }
+        catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
+        {
+            // 应用退出时结束等待。
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _snapshotRequestRunning, 0);
+        }
+    }
+
+    private async Task RefreshVolumesAsync()
+    {
+        if (Interlocked.Exchange(ref _volumeRefreshRunning, 1) != 0)
+        {
+            Interlocked.Exchange(ref _volumeRefreshPending, 1);
+            return;
+        }
+
+        try
+        {
+            Interlocked.Exchange(ref _volumeRefreshPending, 0);
+            var refreshedVolumes = await Task.Run(
+                _systemPreviewService.GetReadyVolumes,
+                _stopping.Token);
+            ApplyRefreshedVolumes(refreshedVolumes);
+        }
+        catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
+        {
+            // 应用退出时停止后台卷扫描。
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _volumeRefreshRunning, 0);
+            if (!_stopping.IsCancellationRequested &&
+                Interlocked.Exchange(ref _volumeRefreshPending, 0) != 0)
+            {
+                _ = RefreshVolumesAsync();
+            }
+        }
+    }
+
+    private void ApplyRefreshedVolumes(IReadOnlyList<VolumePreview> refreshedVolumes)
+    {
+        var preferredId = _selectedVolumeId;
+        var selected = refreshedVolumes.FirstOrDefault(item =>
+                           string.Equals(item.Id, preferredId, StringComparison.OrdinalIgnoreCase))
+                       ?? refreshedVolumes.FirstOrDefault();
+
+        _applyingVolumeRefresh = true;
+        try
+        {
+            // 可用空间会频繁变化，但盘符按钮本身没有变化。此时保留原 ItemsSource，
+            // 防止 ListBox 重建容器并吞掉正在进行的 C/D 点击。
+            if (!VolumeSelectorComparer.HaveSameSelectors(Volumes, refreshedVolumes))
+            {
+                Volumes = refreshedVolumes;
+            }
+
+            if (!string.Equals(
+                    _selectedVolumeId,
+                    selected?.Id,
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                _selectedVolumeId = selected?.Id;
+                OnPropertyChanged(nameof(SelectedVolumeId));
+            }
+
+            // 即使盘符未变，也要换成新列表中的对象以刷新容量信息。
+            SelectedVolume = selected;
+        }
+        finally
+        {
+            _applyingVolumeRefresh = false;
+        }
+    }
+
+    private void UpdateSelectedVolumeStatistics()
+    {
+        var volume = FindSelectedIoVolume();
+        UpdatePetActivity(volume);
+        var applications = volume?.Applications ?? Array.Empty<ApplicationIoSnapshot>();
+        var ranked = applications
+            .Select(item => new
+            {
+                Snapshot = item,
+                Amount = _showReadRanking ? item.ReadBytes : item.WriteBytes
+            })
+            .Where(item => item.Amount > 0)
+            .OrderByDescending(item => item.Amount)
+            .ThenBy(item => item.Snapshot.ApplicationName, StringComparer.OrdinalIgnoreCase)
+            .Take(5)
+            .Select((item, index) => new ApplicationRankingItem(
+                index + 1,
+                item.Snapshot.ApplicationName,
+                item.Snapshot.ProcessFileName,
+                ByteSizeFormatter.Format(item.Amount),
+                item.Snapshot.ExecutablePath))
+            .ToArray();
+
+        RankingItems = ranked;
+        UpdateWriteWarningState();
+        OnPropertyChanged(nameof(TodayReadText));
+        OnPropertyChanged(nameof(TodayWriteText));
+        OnPropertyChanged(nameof(CumulativeReadText));
+        OnPropertyChanged(nameof(CumulativeWriteText));
+        NotifySelectedDiskProperties();
+        OnPropertyChanged(nameof(RankingEmptyDescription));
+        OnPropertyChanged(nameof(MonitorStatusText));
+        OnPropertyChanged(nameof(MonitorStatusVisibility));
+        if (_isWriteWarning)
+        {
+            OnPropertyChanged(nameof(WriteWarningText));
+            OnPropertyChanged(nameof(PetToolTipText));
+        }
+    }
+
+    private void UpdatePetActivity(VolumeIoSnapshot? volume)
+    {
+        if (!_monitorSnapshot.IsMonitoring || volume is null)
+        {
+            _activityVolumeId = null;
+            _lastActivityReadBytes = -1;
+            _lastActivityWriteBytes = -1;
+            SetPetActivity(null);
+            return;
+        }
+
+        if (!string.Equals(_activityVolumeId, volume.VolumeId, StringComparison.OrdinalIgnoreCase) ||
+            _lastActivityReadBytes < 0 ||
+            _lastActivityWriteBytes < 0)
+        {
+            _activityVolumeId = volume.VolumeId;
+            _lastActivityReadBytes = volume.ReadBytes;
+            _lastActivityWriteBytes = volume.WriteBytes;
+            SetPetActivity(null);
+            return;
+        }
+
+        var readDelta = Math.Max(0, volume.ReadBytes - _lastActivityReadBytes);
+        var writeDelta = Math.Max(0, volume.WriteBytes - _lastActivityWriteBytes);
+        _lastActivityReadBytes = volume.ReadBytes;
+        _lastActivityWriteBytes = volume.WriteBytes;
+        SetPetActivity(writeDelta > 0 ? "写入中" : readDelta > 0 ? "读取中" : null);
+    }
+
+    private void SetPetActivity(string? activityText)
+    {
+        if (string.Equals(_petActivityText, activityText, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _petActivityText = activityText;
+        OnPropertyChanged(nameof(PetActivityText));
+        OnPropertyChanged(nameof(PetActivityVisibility));
+        OnPropertyChanged(nameof(PetToolTipText));
+    }
+
+    private void UpdateWriteWarningState()
+    {
+        var warning = _monitorSnapshot.IsMonitoring &&
+                      StorageWarningEvaluator.IsDailyWriteWarning(_monitorSnapshot);
+        if (_isWriteWarning == warning)
+        {
+            return;
+        }
+
+        _isWriteWarning = warning;
+        OnPropertyChanged(nameof(IsWriteWarning));
+        OnPropertyChanged(nameof(WriteWarningVisibility));
+        OnPropertyChanged(nameof(WriteWarningText));
+        OnPropertyChanged(nameof(PetActivityVisibility));
+        OnPropertyChanged(nameof(PetToolTipText));
+        if (warning)
+        {
+            WriteWarningActivated?.Invoke(WriteWarningText);
+        }
+    }
+
+    private void NotifySelectedDiskProperties()
+    {
+        OnPropertyChanged(nameof(SelectedPhysicalDiskText));
+        OnPropertyChanged(nameof(SelectedDiskConnectionText));
+        OnPropertyChanged(nameof(SelectedDiskTemperatureText));
+        OnPropertyChanged(nameof(SelectedDiskHealthText));
+    }
+
+    private VolumeIoSnapshot? FindSelectedIoVolume()
+    {
+        var selectedId = SelectedVolume?.Id;
+        return string.IsNullOrWhiteSpace(selectedId)
+            ? null
+            : _monitorSnapshot.Volumes.FirstOrDefault(
+                item => string.Equals(item.VolumeId, selectedId, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private bool SetField<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value))
+        {
+            return false;
+        }
+
+        field = value;
+        OnPropertyChanged(propertyName);
+        return true;
+    }
+
+    private void OnPropertyChanged([CallerMemberName] string? propertyName = null) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+}

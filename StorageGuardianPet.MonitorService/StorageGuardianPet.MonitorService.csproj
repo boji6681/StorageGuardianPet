@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>StorageGuardianPet.MonitorService</RootNamespace>
+    <AssemblyName>硬盘桌面助手监控服务</AssemblyName>
+    <Product>硬盘桌面助手监控服务</Product>
+    <Description>硬盘桌面助手按卷应用读写监控服务</Description>
+    <Company>Storage Guardian Pet</Company>
+    <Version>0.8.0</Version>
+    <FileVersion>0.8.0.0</FileVersion>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <PublishTrimmed>false</PublishTrimmed>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\StorageGuardianPet.Core\StorageGuardianPet.Core.csproj"
+                      SkipGetTargetFrameworkProperties="true" />
+    <ProjectReference Include="..\StorageGuardianPet.Database\StorageGuardianPet.Database.csproj"
+                      SkipGetTargetFrameworkProperties="true" />
+    <ProjectReference Include="..\StorageGuardianPet.SmartReader\StorageGuardianPet.SmartReader.csproj"
+                      SkipGetTargetFrameworkProperties="true" />
+    <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" Version="3.2.4" />
+    <PackageReference Include="System.IO.Pipes.AccessControl" Version="5.0.0" />
+    <PackageReference Include="System.ServiceProcess.ServiceController" Version="8.0.1" />
+  </ItemGroup>
+</Project>

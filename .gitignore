@@ -1,0 +1,49 @@
+# Visual Studio / .NET build output
+.vs/
+**/bin/
+**/obj/
+**/TestResults/
+*.user
+*.suo
+*.pdb
+
+# Local publish and packaging output
+publish-*/
+Packaging*/
+硬盘桌面助手_*/
+
+# Runtime data produced by the portable application
+Data/
+Logs/
+Reports/
+Runtime/
+.selftest-data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.log
+*.xlsx
+
+# User-specific settings and protected credentials
+pet-position.json
+theme-settings.json
+mail-settings.json
+mail-send-state.json
+smtp-password.dat
+.env
+.env.*
+!.env.example
+
+# Temporary files and tool caches
+*.tmp
+*.bak
+*.cache
+__pycache__/
+*.py[cod]
+
+# Operating system files
+Thumbs.db
+Desktop.ini
+.DS_Store

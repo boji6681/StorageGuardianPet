@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>StorageGuardianPet.SmartReader</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\StorageGuardianPet.Core\StorageGuardianPet.Core.csproj" />
+    <PackageReference Include="System.Management" Version="10.0.10" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,91 @@
+# Storage Guardian Pet（硬盘守护精灵）
+
+一个基于 C#、.NET 8 和 WPF 的 Windows 桌面宠物式存储监控助手。程序以透明桌宠和任务栏通知区域图标常驻，不显示传统主窗口。
+
+当前源码版本：**0.9.3**
+
+![十套桌面宠物主题](StorageGuardianPet.App/Resources/Themes/theme-mascots-preview.png)
+
+## 主要功能
+
+- 透明、无边框桌面宠物，支持拖动、位置保存、隐藏和悬停信息面板；
+- 自动识别固定磁盘和 USB 存储卷，支持盘符稳定切换与热插拔刷新；
+- 按北京时间统计每日和每小时的磁盘读取量、写入量及应用 Top 5；
+- SQLite 历史数据库，支持每日磁盘汇总和每小时应用读写明细；
+- NVMe SMART 温度、健康度、通电时间和设备信息；
+- SMTP 邮件日报与 Excel 附件，每个北京时间自然日最多成功发送一次；
+- 每日写入超过 100 GB 时触发宠物和托盘告警；
+- 10 套 UI、Logo 和桌面宠物主题，默认使用“樱花粉云朵猫”；
+- 便携目录设计，数据库、设置、报表、日志和运行组件统一存放在 EXE 主目录；
+- 开机自启默认关闭，仅在用户主动开启后创建当前用户注册表项。
+
+## 技术栈
+
+- C# / .NET 8
+- WPF
+- SQLite
+- MailKit
+- ClosedXML
+- Windows Performance Counters / ETW 监控服务
+- Windows Storage Reliability / NVMe SMART 数据
+
+## 项目结构
+
+```text
+StorageGuardianPet.App             WPF 桌宠、托盘、主题、设置和业务编排
+StorageGuardianPet.Core            核心模型、时间、便携目录和统计逻辑
+StorageGuardianPet.Database        SQLite 数据库与历史查询
+StorageGuardianPet.MonitorService  后台磁盘及应用读写监控服务
+StorageGuardianPet.Reporting       Excel 日报生成
+StorageGuardianPet.SmartReader     SMART/NVMe 健康数据读取
+StorageGuardianPet.SelfTests       无外部测试框架的自动自检程序
+tools                              主题图片与 Windows 图标处理脚本
+```
+
+`StorageGuardianPet.App/Resources/MonitorService.bin` 是单 EXE 版本启动时释放并自动配置的内嵌监控组件。源码仓库保留该文件，以保证当前版本能够直接构建。
+
+## 构建要求
+
+- Windows 10/11 x64
+- .NET 8 SDK
+- PowerShell 7（推荐）
+
+在项目根目录依次执行：
+
+```powershell
+dotnet restore .\StorageGuardianPet.Reporting\StorageGuardianPet.Reporting.csproj
+dotnet build .\StorageGuardianPet.Reporting\StorageGuardianPet.Reporting.csproj -c Release --no-restore
+
+dotnet restore .\StorageGuardianPet.App\StorageGuardianPet.App.csproj -r win-x64
+dotnet publish .\StorageGuardianPet.App\StorageGuardianPet.App.csproj `
+  -c Release -r win-x64 --self-contained true --no-restore `
+  -o .\publish
+```
+
+发布后的主程序文件名为 `硬盘桌面助手.exe`。
+
+## 自动自检
+
+```powershell
+dotnet restore .\StorageGuardianPet.SelfTests\StorageGuardianPet.SelfTests.csproj
+dotnet run --project .\StorageGuardianPet.SelfTests\StorageGuardianPet.SelfTests.csproj -c Release
+```
+
+当前版本包含 26 项自检，覆盖盘符切换、北京时间边界、SMART 解析、小时统计、SQLite 升级与恢复、日报回退、便携目录和 SMTP 密码加密等逻辑。
+
+## 隐私与数据安全
+
+源码仓库不包含以下本地数据：
+
+- SQLite 历史数据库；
+- 监控和应用日志；
+- Excel 日报；
+- SMTP 密码及邮件账户设置；
+- 桌宠位置和当前主题等用户设置；
+- 已发布 EXE、`bin/obj` 和测试缓存。
+
+SMTP 密码在本地便携版中使用 Windows DPAPI 加密，不以明文保存。
+
+## 许可
+
+当前仓库为私有项目，未授予公开复制、分发或再许可权限。
