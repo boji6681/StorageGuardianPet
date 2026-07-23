@@ -44,6 +44,8 @@ internal static class Program
         Run("固定北京时间边界", TestBeijingTimeBoundary, failures);
         Run("电脑开机时长格式化", TestSystemUptimeFormatting, failures);
         Run("NVMe SMART 日志解析", TestNvmeHealthLogParsing, failures);
+        Run("硬盘寿命读写量格式化", TestDiskLifetimeFormatting, failures);
+        Run("硬盘厂商品牌识别", TestStorageDeviceBrandResolution, failures);
         Run("按卷隔离读写统计", TestVolumeIoIsolation, failures);
         Run("同应用多进程合并", TestApplicationAggregation, failures);
         Run("按事件时间拆分小时统计", TestHourlyAggregation, failures);
@@ -64,7 +66,7 @@ internal static class Program
         Console.WriteLine();
         if (failures.Count == 0)
         {
-            Console.WriteLine("全部 27 项自检通过。");
+            Console.WriteLine("全部 29 项自检通过。");
             return 0;
         }
 
@@ -81,7 +83,7 @@ internal static class Program
     {
         Assert(ProjectIdentity.OriginalAuthor == "boji6681", "原创作者标记不正确");
         Assert(ProjectIdentity.ProjectId == "SGP-2026-BOJI6681", "项目唯一编号不正确");
-        Assert(ProjectIdentity.Version == "0.9.4", "项目身份版本没有同步更新");
+        Assert(ProjectIdentity.Version == "0.9.5", "项目身份版本没有同步更新");
         Assert(
             ProjectIdentity.RepositoryUrl == "https://github.com/boji6681/StorageGuardianPet",
             "原始项目地址不正确");
@@ -276,6 +278,15 @@ internal static class Program
             320);
         log[5] = 4;
         System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(
+            log.AsSpan(32, 8),
+            56_060_547);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(
+            log.AsSpan(48, 8),
+            58_572_266);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(
+            log.AsSpan(112, 8),
+            248);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(
             log.AsSpan(128, 8),
             12_215);
         System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(
@@ -287,8 +298,38 @@ internal static class Program
         Assert(parsed is not null, "NVMe 日志没有返回解析结果");
         Assert(parsed!.TemperatureCelsius == 47, "NVMe 温度换算不正确");
         Assert(parsed.PercentageUsed == 4, "NVMe 已用寿命百分比不正确");
+        Assert(parsed.DataUnitsRead == 56_060_547, "NVMe 主机累计读取单位不正确");
+        Assert(parsed.DataUnitsWritten == 58_572_266, "NVMe 主机累计写入单位不正确");
+        Assert(parsed.PowerCycles == 248, "NVMe 通电次数不正确");
         Assert(parsed.PowerOnHours == 12_215, "NVMe 通电时间不正确");
         Assert(parsed.MediaErrors == 3, "NVMe 介质错误计数不正确");
+        Assert(
+            NvmeHealthLogParser.ConvertDataUnitsToBytes(1) == 512_000,
+            "NVMe 数据单位换算不正确");
+        Assert(
+            NvmeHealthLogParser.ConvertDataUnitsToBytes(0) is null,
+            "未报告的 NVMe 数据单位没有保持为空");
+    }
+
+    private static void TestDiskLifetimeFormatting()
+    {
+        Assert(DiskLifetimeFormatter.Format(null) == "--", "空寿命数据没有显示为 --");
+        Assert(
+            DiskLifetimeFormatter.Format(1_073_741_824) == "1 GB",
+            "硬盘寿命数据没有使用硬盘工具兼容口径");
+    }
+
+    private static void TestStorageDeviceBrandResolution()
+    {
+        Assert(
+            StorageDeviceBrandResolver.Resolve(null, "WDS500G1X0E-00AFY0") == "Western Digital",
+            "Western Digital 型号品牌识别失败");
+        Assert(
+            StorageDeviceBrandResolver.Resolve("SAMSUNG", "SSD 990 PRO") == "Samsung",
+            "Samsung 厂商名称规范化失败");
+        Assert(
+            StorageDeviceBrandResolver.Resolve(null, "TEST NVME SSD") is null,
+            "未知型号被错误识别为厂商品牌");
     }
 
     private static void TestVolumeIoIsolation()
@@ -916,4 +957,5 @@ internal static class Program
             throw new InvalidOperationException($"{message}：期望 {expected}，实际 {actual}");
         }
     }
+
 }

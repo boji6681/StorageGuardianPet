@@ -23,4 +23,12 @@ public sealed record PhysicalDiskHealthSnapshot(
     long? PowerOnHours,
     long? ReadErrorsTotal,
     long? WriteErrorsTotal,
-    IReadOnlyList<string> VolumeIds);
+    IReadOnlyList<string> VolumeIds,
+    string? Manufacturer = null,
+    string? FirmwareVersion = null,
+    uint? SpindleSpeedRpm = null,
+    long? PowerCycleCount = null,
+    long? LifetimeReadBytes = null,
+    long? LifetimeWriteBytes = null,
+    string? CurrentTransferMode = null,
+    string? MaximumTransferMode = null);

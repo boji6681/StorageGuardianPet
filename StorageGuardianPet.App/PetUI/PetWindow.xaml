@@ -405,9 +405,21 @@
                             </Grid>
                             <TextBlock Grid.Row="1" Text="{Binding SelectedVolumeCapacityText}"
                                        Foreground="{DynamicResource ThemeMutedTextBrush}" FontSize="11" Margin="0,4,0,3" />
-                            <TextBlock Grid.Row="2" Text="{Binding SelectedPhysicalDiskText}"
-                                       Foreground="{DynamicResource ThemeSecondaryTextBrush}" FontSize="10.5"
-                                       TextTrimming="CharacterEllipsis" ToolTip="{Binding SelectedPhysicalDiskText}" Margin="0,0,0,5" />
+                            <Grid Grid.Row="2" Margin="0,0,0,5">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{Binding SelectedPhysicalDiskText}"
+                                           Foreground="{DynamicResource ThemeSecondaryTextBrush}" FontSize="10.5"
+                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                           ToolTip="{Binding SelectedPhysicalDiskText}" />
+                                <Button Grid.Column="1" Content="设备详情" Click="DiskDetailsButton_Click"
+                                        Margin="8,0,0,0" Padding="7,3" FontSize="9.5" FontWeight="SemiBold"
+                                        Cursor="Hand" Foreground="{DynamicResource ThemePrimaryBrush}"
+                                        Background="{DynamicResource ThemePrimarySoftBrush}"
+                                        BorderBrush="{DynamicResource ThemeBorderBrush}" BorderThickness="1" />
+                            </Grid>
                             <UniformGrid Grid.Row="3" Columns="3" Margin="0,0,0,7">
                                 <Border CornerRadius="7" Background="{DynamicResource ThemeSurfaceAltBrush}" Padding="5,3" Margin="0,0,5,0">
                                     <TextBlock Text="{Binding SelectedDiskConnectionText}" Foreground="{DynamicResource ThemeMutedTextBrush}"

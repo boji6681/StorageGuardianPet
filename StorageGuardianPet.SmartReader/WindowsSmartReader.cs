@@ -8,6 +8,7 @@ using System.Globalization;
 using System.Management;
 using System.Text.RegularExpressions;
 using StorageGuardianPet.Core.Models;
+using StorageGuardianPet.Core.Services;
 
 namespace StorageGuardianPet.SmartReader;
 
@@ -28,14 +29,16 @@ public sealed partial class WindowsSmartReader
         }
 
         var volumesByDisk = ReadVolumeMappings();
+        var pnpDevicesByDisk = ReadPnpDeviceMappings();
         var scope = new ManagementScope(StorageNamespace);
         scope.Connect();
 
         using var searcher = new ManagementObjectSearcher(
             scope,
             new ObjectQuery(
-                "SELECT ObjectId, DeviceId, FriendlyName, SerialNumber, MediaType, BusType, " +
-                "HealthStatus FROM MSFT_PhysicalDisk"));
+                "SELECT ObjectId, DeviceId, FriendlyName, SerialNumber, Manufacturer, " +
+                "FirmwareVersion, SpindleSpeed, MediaType, BusType, HealthStatus " +
+                "FROM MSFT_PhysicalDisk"));
         using var results = searcher.Get();
         var snapshots = new List<PhysicalDiskHealthSnapshot>();
 
@@ -49,15 +52,21 @@ public sealed partial class WindowsSmartReader
                 var nvme = string.Equals(busType, "NVMe", StringComparison.OrdinalIgnoreCase)
                     ? WindowsNvmeSmartReader.TryRead(deviceId)
                     : null;
+                var pcieLink = string.Equals(busType, "NVMe", StringComparison.OrdinalIgnoreCase) &&
+                               pnpDevicesByDisk.TryGetValue(deviceId, out var pnpDeviceId)
+                    ? WindowsPcieLinkReader.TryRead(pnpDeviceId)
+                    : null;
+                var model = GetText(disk, "FriendlyName") ?? $"物理磁盘 {deviceId}";
                 var healthState = MapHealthState(GetInt32(disk, "HealthStatus"));
-                if (nvme?.CriticalWarning != 0 && healthState == DiskHealthState.Healthy)
+                if (nvme is { CriticalWarning: not 0 } &&
+                    healthState == DiskHealthState.Healthy)
                 {
                     healthState = DiskHealthState.Warning;
                 }
 
                 snapshots.Add(new PhysicalDiskHealthSnapshot(
                     deviceId,
-                    GetText(disk, "FriendlyName") ?? $"物理磁盘 {deviceId}",
+                    model,
                     GetText(disk, "SerialNumber"),
                     MapMediaType(GetInt32(disk, "MediaType")),
                     busType,
@@ -70,7 +79,15 @@ public sealed partial class WindowsSmartReader
                     reliability.WriteErrorsTotal,
                     volumesByDisk.TryGetValue(deviceId, out var volumes)
                         ? volumes
-                        : Array.Empty<string>()));
+                        : Array.Empty<string>(),
+                    StorageDeviceBrandResolver.Resolve(GetText(disk, "Manufacturer"), model),
+                    GetText(disk, "FirmwareVersion"),
+                    NormalizeSpindleSpeed(GetUInt32(disk, "SpindleSpeed")),
+                    PositiveOrNull(nvme?.PowerCycles),
+                    NvmeHealthLogParser.ConvertDataUnitsToBytes(nvme?.DataUnitsRead ?? 0),
+                    NvmeHealthLogParser.ConvertDataUnitsToBytes(nvme?.DataUnitsWritten ?? 0),
+                    pcieLink?.CurrentMode,
+                    pcieLink?.MaximumMode));
             }
         }
 
@@ -125,6 +142,32 @@ public sealed partial class WindowsSmartReader
                 .OrderBy(volume => volume, StringComparer.OrdinalIgnoreCase)
                 .ToArray(),
             StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static IReadOnlyDictionary<string, string> ReadPnpDeviceMappings()
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var scope = new ManagementScope(CimNamespace);
+        scope.Connect();
+
+        using var searcher = new ManagementObjectSearcher(
+            scope,
+            new ObjectQuery("SELECT Index, PNPDeviceID FROM Win32_DiskDrive"));
+        using var devices = searcher.Get();
+        foreach (ManagementObject device in devices)
+        {
+            using (device)
+            {
+                var index = GetUInt32(device, "Index");
+                var pnpDeviceId = GetText(device, "PNPDeviceID");
+                if (index is not null && !string.IsNullOrWhiteSpace(pnpDeviceId))
+                {
+                    result[index.Value.ToString(CultureInfo.InvariantCulture)] = pnpDeviceId;
+                }
+            }
+        }
+
+        return result;
     }
 
     private static ReliabilityValues TryReadReliability(ManagementObject disk)
@@ -186,7 +229,18 @@ public sealed partial class WindowsSmartReader
         return value is null ? null : Convert.ToInt64(value, CultureInfo.InvariantCulture);
     }
 
+    private static uint? GetUInt32(ManagementBaseObject item, string propertyName)
+    {
+        var value = item.Properties[propertyName]?.Value;
+        return value is null ? null : Convert.ToUInt32(value, CultureInfo.InvariantCulture);
+    }
+
     private static int? PositiveOrNull(int? value) => value > 0 ? value : null;
+
+    private static long? PositiveOrNull(long? value) => value > 0 ? value : null;
+
+    private static uint? NormalizeSpindleSpeed(uint? value) =>
+        value is null or 0 or uint.MaxValue ? null : value;
 
     private static string MapMediaType(int? value) => value switch
     {
