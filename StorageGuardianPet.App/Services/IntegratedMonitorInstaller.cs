@@ -1,3 +1,9 @@
+// Storage Guardian Pet（硬盘守护精灵）original project.
+// Original concept and product design: boji6681
+// Copyright © 2026 boji6681. All rights reserved.
+// Original repository: https://github.com/boji6681/StorageGuardianPet
+// Project identity: SGP-2026-BOJI6681
+
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -17,7 +23,7 @@ public sealed class IntegratedMonitorInstaller
     public const string InstallArgument = "--install-monitor-service";
     private const string ServiceName = "StorageGuardianPetMonitor";
     private const string EmbeddedResourceName = "StorageGuardianPet.Embedded.MonitorService";
-    private const string ExpectedVersion = "0.8.0.0";
+    private const string ExpectedVersion = "0.9.4.0";
 
     public static string InstalledServicePath => CurrentLayout.MonitorServicePath;
 
@@ -160,7 +166,7 @@ public sealed class IntegratedMonitorInstaller
             ]);
             RunScRequired(["start", ServiceName]);
             WriteInstallLog(
-                $"内嵌监控组件 0.8.0 已安装并启动。旧数据迁移 {migration.MigratedFileCount} 个文件。" +
+                $"内嵌监控组件 0.9.4 已安装并启动。旧数据迁移 {migration.MigratedFileCount} 个文件。" +
                 (migration.Warnings.Count == 0
                     ? string.Empty
                     : Environment.NewLine + string.Join(Environment.NewLine, migration.Warnings)));

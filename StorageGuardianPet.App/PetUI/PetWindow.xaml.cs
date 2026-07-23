@@ -1,3 +1,9 @@
+// Storage Guardian Pet（硬盘守护精灵）original project.
+// Original concept and product design: boji6681
+// Copyright © 2026 boji6681. All rights reserved.
+// Original repository: https://github.com/boji6681/StorageGuardianPet
+// Project identity: SGP-2026-BOJI6681
+
 using System.ComponentModel;
 using System.IO;
 using System.Windows;
@@ -13,7 +19,6 @@ using StorageGuardianPet.Core.Models;
 using StorageGuardianPet.Core.Services;
 using StorageGuardianPet.Themes;
 using StorageGuardianPet.ViewModels;
-using MessageBox = System.Windows.MessageBox;
 using MouseEventArgs = System.Windows.Input.MouseEventArgs;
 using FormsScreen = System.Windows.Forms.Screen;
 
@@ -35,6 +40,7 @@ public partial class PetWindow : Window
     private readonly Func<bool> _toggleAutoStart;
     private readonly Action _showHistory;
     private readonly Action _showThemeSettings;
+    private readonly Action _showAbout;
     private readonly Action _exitApplication;
     private readonly ThemeManager _themeManager;
     private bool _exitRequested;
@@ -46,6 +52,7 @@ public partial class PetWindow : Window
         Func<bool> toggleAutoStart,
         Action showHistory,
         Action showThemeSettings,
+        Action showAbout,
         Action exitApplication,
         bool showPanelOnStartup = false,
         string? initialDriveId = null)
@@ -56,6 +63,7 @@ public partial class PetWindow : Window
         _toggleAutoStart = toggleAutoStart;
         _showHistory = showHistory;
         _showThemeSettings = showThemeSettings;
+        _showAbout = showAbout;
         _exitApplication = exitApplication;
         _showPanelOnStartup = showPanelOnStartup;
         _initialDriveId = initialDriveId;
@@ -196,34 +204,7 @@ public partial class PetWindow : Window
     }
 
     private void AboutMenuItem_Click(object sender, RoutedEventArgs e)
-    {
-        MessageBox.Show(
-            "硬盘桌面助手 0.9.3\n\n" +
-            "单 EXE 集成测试内容：\n" +
-            "• 透明悬浮宠物\n" +
-            "• 拖动与位置保存\n" +
-            "• 悬停信息面板\n" +
-            "• 无滚动硬盘选择\n" +
-            "• 稳定盘符切换与磁盘插拔即时刷新\n" +
-            "• 单硬盘真实读写总量\n" +
-            "• 应用名称、进程文件名与读写 Top 5\n" +
-            "• 内嵌监控组件自动配置\n" +
-            "• 托盘显示/隐藏与开机自启开关\n" +
-            "• SQLite 防归零每日统计与北京时间每小时应用明细\n" +
-            "• SMART 温度、健康状态、健康度与通电时间\n" +
-            "• 本次电脑开机时长实时显示\n" +
-            "• 从启用统计以来的累计读取/写入\n" +
-            "• 每日总写入超过 100 GB 的宠物与托盘告警\n" +
-            "• SMTP 邮件日报、每日一次去重与 Excel 附件\n" +
-            "• 数据库、设置、报表、日志和监控组件统一存放在主目录\n" +
-            "• 十套 UI、Logo 与桌面猫主题即时切换\n" +
-            "• 粉色猫咪统一作为 EXE 与托盘程序图标\n" +
-            "• 主题选择保存在便携版 Data\\Settings 目录\n\n" +
-            "直接运行硬盘桌面助手.exe 即可；首次启动只需确认一次 Windows 管理员权限。",
-            "关于硬盘桌面助手",
-            MessageBoxButton.OK,
-            MessageBoxImage.Information);
-    }
+        => _showAbout();
 
     private void ExitMenuItem_Click(object sender, RoutedEventArgs e)
         => _exitApplication();
