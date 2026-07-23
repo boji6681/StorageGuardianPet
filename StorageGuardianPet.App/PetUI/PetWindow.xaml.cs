@@ -40,6 +40,7 @@ public partial class PetWindow : Window
     private readonly Func<bool> _toggleAutoStart;
     private readonly Action _showHistory;
     private readonly Action _showThemeSettings;
+    private readonly Action _showDiskDetails;
     private readonly Action _showAbout;
     private readonly Action _exitApplication;
     private readonly ThemeManager _themeManager;
@@ -52,6 +53,7 @@ public partial class PetWindow : Window
         Func<bool> toggleAutoStart,
         Action showHistory,
         Action showThemeSettings,
+        Action showDiskDetails,
         Action showAbout,
         Action exitApplication,
         bool showPanelOnStartup = false,
@@ -63,6 +65,7 @@ public partial class PetWindow : Window
         _toggleAutoStart = toggleAutoStart;
         _showHistory = showHistory;
         _showThemeSettings = showThemeSettings;
+        _showDiskDetails = showDiskDetails;
         _showAbout = showAbout;
         _exitApplication = exitApplication;
         _showPanelOnStartup = showPanelOnStartup;
@@ -214,6 +217,12 @@ public partial class PetWindow : Window
     private void AutoStartToggle_Click(object sender, RoutedEventArgs e) => _toggleAutoStart();
 
     private void ThemeButton_Click(object sender, RoutedEventArgs e) => _showThemeSettings();
+
+    private void DiskDetailsButton_Click(object sender, RoutedEventArgs e)
+    {
+        _closePanelTimer.Stop();
+        _showDiskDetails();
+    }
 
     private void ThemeMenuItem_Click(object sender, RoutedEventArgs e) => _showThemeSettings();
 

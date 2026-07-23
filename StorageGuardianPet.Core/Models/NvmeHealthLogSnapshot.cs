@@ -13,5 +13,8 @@ public sealed record NvmeHealthLogSnapshot(
     byte CriticalWarning,
     int? TemperatureCelsius,
     int PercentageUsed,
+    long DataUnitsRead,
+    long DataUnitsWritten,
+    long PowerCycles,
     long PowerOnHours,
     long MediaErrors);

@@ -185,7 +185,9 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
         get
         {
             var disk = FindSelectedIoVolume()?.PhysicalDisk;
-            return disk is null ? "类型 --" : $"{disk.BusType} · {disk.MediaType}";
+            return disk is null
+                ? "类型 --"
+                : $"{disk.BusType} · {disk.MediaType}";
         }
     }
 
@@ -204,7 +206,7 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
                 return "健康 --";
             }
 
-            var state = disk.HealthState switch
+            var healthText = disk.HealthState switch
             {
                 DiskHealthState.Healthy => "健康",
                 DiskHealthState.Warning => "警告",
@@ -212,10 +214,90 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
                 _ => "未知"
             };
             return disk.WearPercent is >= 0 and <= 100
-                ? $"{state} {100 - disk.WearPercent.Value}%"
-                : state;
+                ? $"{healthText} {100 - disk.WearPercent.Value}%"
+                : healthText;
         }
     }
+
+    public string SelectedDiskBrandText =>
+        FindSelectedIoVolume()?.PhysicalDisk?.Manufacturer ?? "--";
+
+    public string SelectedDiskModelText =>
+        FindSelectedIoVolume()?.PhysicalDisk?.Model ?? "--";
+
+    public string SelectedDiskFirmwareText =>
+        FindSelectedIoVolume()?.PhysicalDisk?.FirmwareVersion ?? "--";
+
+    public string SelectedDiskSerialNumberText =>
+        FindSelectedIoVolume()?.PhysicalDisk?.SerialNumber ?? "--";
+
+    public string SelectedDiskInterfaceText
+    {
+        get
+        {
+            var busType = FindSelectedIoVolume()?.PhysicalDisk?.BusType;
+            return busType switch
+            {
+                "NVMe" => "NVM Express",
+                "SATA" or "ATA" => "Serial ATA",
+                null => "--",
+                _ => busType
+            };
+        }
+    }
+
+    public string SelectedDiskTransferModeText
+    {
+        get
+        {
+            var disk = FindSelectedIoVolume()?.PhysicalDisk;
+            if (disk is null)
+            {
+                return "--";
+            }
+
+            return disk.CurrentTransferMode is null && disk.MaximumTransferMode is null
+                ? "--"
+                : $"{disk.CurrentTransferMode ?? "--"} | {disk.MaximumTransferMode ?? "--"}";
+        }
+    }
+
+    public string SelectedDiskRotationRateText
+    {
+        get
+        {
+            var disk = FindSelectedIoVolume()?.PhysicalDisk;
+            if (disk is null)
+            {
+                return "--";
+            }
+
+            if (disk.SpindleSpeedRpm is uint rpm)
+            {
+                return $"{rpm:N0} RPM";
+            }
+
+            return string.Equals(disk.MediaType, "SSD", StringComparison.OrdinalIgnoreCase)
+                ? "SSD"
+                : "--";
+        }
+    }
+
+    public string SelectedDiskLifetimeReadText =>
+        DiskLifetimeFormatter.Format(FindSelectedIoVolume()?.PhysicalDisk?.LifetimeReadBytes);
+
+    public string SelectedDiskLifetimeWriteText =>
+        DiskLifetimeFormatter.Format(FindSelectedIoVolume()?.PhysicalDisk?.LifetimeWriteBytes);
+
+    public string SelectedDiskPowerCycleText =>
+        FindSelectedIoVolume()?.PhysicalDisk?.PowerCycleCount is long count
+            ? $"{count:N0} 次"
+            : "--";
+
+    public string SelectedDiskPowerOnHoursText =>
+        FindSelectedIoVolume()?.PhysicalDisk?.PowerOnHours is long hours
+            ? $"{hours:N0} 小时"
+            : "--";
 
     public string TodayReadText
     {
@@ -626,6 +708,17 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(SelectedDiskConnectionText));
         OnPropertyChanged(nameof(SelectedDiskTemperatureText));
         OnPropertyChanged(nameof(SelectedDiskHealthText));
+        OnPropertyChanged(nameof(SelectedDiskBrandText));
+        OnPropertyChanged(nameof(SelectedDiskModelText));
+        OnPropertyChanged(nameof(SelectedDiskFirmwareText));
+        OnPropertyChanged(nameof(SelectedDiskSerialNumberText));
+        OnPropertyChanged(nameof(SelectedDiskInterfaceText));
+        OnPropertyChanged(nameof(SelectedDiskTransferModeText));
+        OnPropertyChanged(nameof(SelectedDiskRotationRateText));
+        OnPropertyChanged(nameof(SelectedDiskLifetimeReadText));
+        OnPropertyChanged(nameof(SelectedDiskLifetimeWriteText));
+        OnPropertyChanged(nameof(SelectedDiskPowerCycleText));
+        OnPropertyChanged(nameof(SelectedDiskPowerOnHoursText));
     }
 
     private VolumeIoSnapshot? FindSelectedIoVolume()

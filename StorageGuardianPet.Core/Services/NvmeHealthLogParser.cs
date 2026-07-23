@@ -15,6 +15,7 @@ namespace StorageGuardianPet.Core.Services;
 public static class NvmeHealthLogParser
 {
     public const int RequiredLength = 512;
+    public const long DataUnitBytes = 512_000;
 
     public static bool TryParse(
         ReadOnlySpan<byte> log,
@@ -35,9 +36,28 @@ public static class NvmeHealthLogParser
             log[0],
             temperature,
             Math.Min(log[5], (byte)100),
+            ReadCounter(log.Slice(32, 16)),
+            ReadCounter(log.Slice(48, 16)),
+            ReadCounter(log.Slice(112, 16)),
             ReadCounter(log.Slice(128, 16)),
             ReadCounter(log.Slice(160, 16)));
         return true;
+    }
+
+    /// <summary>
+    /// NVMe SMART 的 Data Units Read/Written 每单位代表 1,000 个 512 字节数据单元。
+    /// 设备以 0 表示未报告；超过 Int64 时饱和，避免界面和 JSON 序列化溢出。
+    /// </summary>
+    public static long? ConvertDataUnitsToBytes(long dataUnits)
+    {
+        if (dataUnits <= 0)
+        {
+            return null;
+        }
+
+        return dataUnits > long.MaxValue / DataUnitBytes
+            ? long.MaxValue
+            : dataUnits * DataUnitBytes;
     }
 
     private static long ReadCounter(ReadOnlySpan<byte> value)
