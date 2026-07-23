@@ -8,6 +8,7 @@ using System.Globalization;
 using System.Management;
 using System.Text.RegularExpressions;
 using StorageGuardianPet.Core.Models;
+using StorageGuardianPet.Core.Services;
 
 namespace StorageGuardianPet.SmartReader;
 
@@ -28,14 +29,16 @@ public sealed partial class WindowsSmartReader
         }
 
         var volumesByDisk = ReadVolumeMappings();
+        var pnpDevicesByDisk = ReadPnpDeviceMappings();
         var scope = new ManagementScope(StorageNamespace);
         scope.Connect();
 
         using var searcher = new ManagementObjectSearcher(
             scope,
             new ObjectQuery(
-                "SELECT ObjectId, DeviceId, FriendlyName, SerialNumber, MediaType, BusType, " +
-                "HealthStatus FROM MSFT_PhysicalDisk"));
+                "SELECT ObjectId, DeviceId, FriendlyName, SerialNumber, Manufacturer, " +
+                "FirmwareVersion, SpindleSpeed, MediaType, BusType, HealthStatus " +
+                "FROM MSFT_PhysicalDisk"));
         using var results = searcher.Get();
         var snapshots = new List<PhysicalDiskHealthSnapshot>();
 
@@ -46,31 +49,87 @@ public sealed partial class WindowsSmartReader
                 var deviceId = GetText(disk, "DeviceId") ?? string.Empty;
                 var reliability = TryReadReliability(disk);
                 var busType = MapBusType(GetInt32(disk, "BusType"));
+                var reportedMediaType = MapMediaType(GetInt32(disk, "MediaType"));
                 var nvme = string.Equals(busType, "NVMe", StringComparison.OrdinalIgnoreCase)
                     ? WindowsNvmeSmartReader.TryRead(deviceId)
                     : null;
-                var healthState = MapHealthState(GetInt32(disk, "HealthStatus"));
-                if (nvme?.CriticalWarning != 0 && healthState == DiskHealthState.Healthy)
+                var nvmeIdentity = string.Equals(busType, "NVMe", StringComparison.OrdinalIgnoreCase)
+                    ? WindowsNvmeSmartReader.TryReadIdentity(deviceId)
+                    : null;
+                var ata = busType is "SATA" or "ATA" or "USB"
+                    ? WindowsAtaSmartReader.TryRead(
+                        deviceId,
+                        preferSat: string.Equals(busType, "USB", StringComparison.OrdinalIgnoreCase),
+                        isSolidStateHint: string.Equals(
+                            reportedMediaType,
+                            "SSD",
+                            StringComparison.OrdinalIgnoreCase))
+                    : null;
+                var pcieLink = string.Equals(busType, "NVMe", StringComparison.OrdinalIgnoreCase) &&
+                               pnpDevicesByDisk.TryGetValue(deviceId, out var pnpDeviceId)
+                    ? WindowsPcieLinkReader.TryRead(pnpDeviceId)
+                    : null;
+                var model = nvmeIdentity?.Model ??
+                            ata?.Identity.Model ??
+                            GetText(disk, "FriendlyName") ??
+                            $"物理磁盘 {deviceId}";
+                var mediaType = ata?.Identity.IsSolidState switch
+                {
+                    true => "SSD",
+                    false => "HDD",
+                    _ => reportedMediaType
+                };
+                var reportedHealth = MapHealthState(GetInt32(disk, "HealthStatus"));
+                var healthState = ata?.Smart?.HealthState ??
+                                  NormalizeFallbackHealth(busType, reportedHealth);
+                var healthDetail = ata?.Smart?.HealthDetail;
+                if (nvme is { CriticalWarning: not 0 } &&
+                    healthState == DiskHealthState.Healthy)
                 {
                     healthState = DiskHealthState.Warning;
+                    healthDetail = $"NVMe Critical Warning 0x{nvme.CriticalWarning:X2}";
                 }
 
                 snapshots.Add(new PhysicalDiskHealthSnapshot(
                     deviceId,
-                    GetText(disk, "FriendlyName") ?? $"物理磁盘 {deviceId}",
+                    model,
+                    nvmeIdentity?.SerialNumber ??
+                    ata?.Identity.SerialNumber ??
                     GetText(disk, "SerialNumber"),
-                    MapMediaType(GetInt32(disk, "MediaType")),
+                    mediaType,
                     busType,
                     healthState,
-                    nvme?.TemperatureCelsius ?? reliability.TemperatureCelsius,
+                    nvme?.TemperatureCelsius ??
+                    ata?.Smart?.TemperatureCelsius ??
+                    reliability.TemperatureCelsius,
                     reliability.TemperatureMaxCelsius,
-                    nvme?.PercentageUsed ?? reliability.WearPercent,
-                    nvme?.PowerOnHours ?? reliability.PowerOnHours,
+                    nvme?.PercentageUsed ?? ata?.Smart?.WearPercent,
+                    nvme?.PowerOnHours ??
+                    ata?.Smart?.PowerOnHours ??
+                    reliability.PowerOnHours,
                     reliability.ReadErrorsTotal,
                     reliability.WriteErrorsTotal,
                     volumesByDisk.TryGetValue(deviceId, out var volumes)
                         ? volumes
-                        : Array.Empty<string>()));
+                        : Array.Empty<string>(),
+                    StorageDeviceBrandResolver.Resolve(GetText(disk, "Manufacturer"), model),
+                    nvmeIdentity?.FirmwareVersion ??
+                    ata?.Identity.FirmwareVersion ??
+                    GetText(disk, "FirmwareVersion"),
+                    ata?.Identity.SpindleSpeedRpm ??
+                    NormalizeSpindleSpeed(GetUInt32(disk, "SpindleSpeed")),
+                    PositiveOrNull(nvme?.PowerCycles) ??
+                    PositiveOrNull(ata?.Smart?.PowerCycleCount),
+                    NvmeHealthLogParser.ConvertDataUnitsToBytes(nvme?.DataUnitsRead ?? 0) ??
+                    ConvertAtaHostUnitsToBytes(model, ata?.Smart?.HostReadsRawUnits),
+                    NvmeHealthLogParser.ConvertDataUnitsToBytes(nvme?.DataUnitsWritten ?? 0) ??
+                    ConvertAtaHostUnitsToBytes(model, ata?.Smart?.HostWritesRawUnits),
+                    pcieLink?.CurrentMode ?? ata?.Identity.CurrentTransferMode,
+                    pcieLink?.MaximumMode ?? ata?.Identity.MaximumTransferMode,
+                    string.Equals(busType, "USB", StringComparison.OrdinalIgnoreCase) && ata is not null
+                        ? "USB/UASP → Serial ATA"
+                        : null,
+                    healthDetail));
             }
         }
 
@@ -125,6 +184,32 @@ public sealed partial class WindowsSmartReader
                 .OrderBy(volume => volume, StringComparer.OrdinalIgnoreCase)
                 .ToArray(),
             StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static IReadOnlyDictionary<string, string> ReadPnpDeviceMappings()
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var scope = new ManagementScope(CimNamespace);
+        scope.Connect();
+
+        using var searcher = new ManagementObjectSearcher(
+            scope,
+            new ObjectQuery("SELECT Index, PNPDeviceID FROM Win32_DiskDrive"));
+        using var devices = searcher.Get();
+        foreach (ManagementObject device in devices)
+        {
+            using (device)
+            {
+                var index = GetUInt32(device, "Index");
+                var pnpDeviceId = GetText(device, "PNPDeviceID");
+                if (index is not null && !string.IsNullOrWhiteSpace(pnpDeviceId))
+                {
+                    result[index.Value.ToString(CultureInfo.InvariantCulture)] = pnpDeviceId;
+                }
+            }
+        }
+
+        return result;
     }
 
     private static ReliabilityValues TryReadReliability(ManagementObject disk)
@@ -186,7 +271,54 @@ public sealed partial class WindowsSmartReader
         return value is null ? null : Convert.ToInt64(value, CultureInfo.InvariantCulture);
     }
 
+    private static uint? GetUInt32(ManagementBaseObject item, string propertyName)
+    {
+        var value = item.Properties[propertyName]?.Value;
+        return value is null ? null : Convert.ToUInt32(value, CultureInfo.InvariantCulture);
+    }
+
     private static int? PositiveOrNull(int? value) => value > 0 ? value : null;
+
+    private static long? PositiveOrNull(long? value) => value > 0 ? value : null;
+
+    private static uint? NormalizeSpindleSpeed(uint? value) =>
+        value is null or 0 or uint.MaxValue ? null : value;
+
+    private static DiskHealthState NormalizeFallbackHealth(
+        string busType,
+        DiskHealthState reportedHealth)
+    {
+        // SATA/USB 的 Storage Management Warning 可能只反映控制器或桥接层状态。
+        // 没有 ATA SMART 佐证时不把它直接呈现为硬盘损坏警告。
+        return busType is "SATA" or "ATA" or "USB" &&
+               reportedHealth == DiskHealthState.Warning
+            ? DiskHealthState.Unknown
+            : reportedHealth;
+    }
+
+    private static long? ConvertAtaHostUnitsToBytes(string model, long? rawUnits)
+    {
+        if (rawUnits is null or <= 0 || !UsesSectorBasedHostCounters(model))
+        {
+            return null;
+        }
+
+        const long sectorBytes = 512;
+        return rawUnits > long.MaxValue / sectorBytes
+            ? long.MaxValue
+            : rawUnits.Value * sectorBytes;
+    }
+
+    private static bool UsesSectorBasedHostCounters(string model)
+    {
+        string[] knownPrefixes =
+        [
+            "FANXIANG", "SAMSUNG", "KINGSTON", "SANDISK", "WDC", "WD ",
+            "CRUCIAL", "CT", "ADATA", "LEXAR", "KIOXIA"
+        ];
+        return knownPrefixes.Any(prefix =>
+            model.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+    }
 
     private static string MapMediaType(int? value) => value switch
     {

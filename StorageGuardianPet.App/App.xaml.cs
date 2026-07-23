@@ -11,6 +11,7 @@ using System.Windows;
 using System.Windows.Threading;
 using StorageGuardianPet.AboutUI;
 using StorageGuardianPet.Core.Services;
+using StorageGuardianPet.DiskDetailsUI;
 using StorageGuardianPet.HistoryUI;
 using StorageGuardianPet.PetUI;
 using StorageGuardianPet.Reporting;
@@ -34,6 +35,7 @@ public partial class App : System.Windows.Application
     private MailSettingsWindow? _mailSettingsWindow;
     private ThemeSettingsWindow? _themeSettingsWindow;
     private AboutWindow? _aboutWindow;
+    private DiskDetailsWindow? _diskDetailsWindow;
     private ThemeManager? _themeManager;
     private MailSettingsStore? _mailSettingsStore;
     private WindowsCredentialStore? _credentialStore;
@@ -160,6 +162,7 @@ public partial class App : System.Windows.Application
             ToggleAutoStart,
             ShowHistory,
             ShowThemeSettings,
+            ShowDiskDetails,
             ShowAbout,
             ExitApplication,
             showPanelOnStartup,
@@ -198,6 +201,14 @@ public partial class App : System.Windows.Application
                 StringComparison.OrdinalIgnoreCase)))
         {
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(ShowAbout));
+        }
+
+        if (arguments.Any(argument => string.Equals(
+                argument,
+                "--open-disk-details",
+                StringComparison.OrdinalIgnoreCase)))
+        {
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(ShowDiskDetails));
         }
 
         var skipMonitorIntegration = arguments.Any(argument => string.Equals(
@@ -396,6 +407,25 @@ public partial class App : System.Windows.Application
         _aboutWindow.Activate();
     }
 
+    private void ShowDiskDetails()
+    {
+        if (_diskDetailsWindow is { IsVisible: true })
+        {
+            _diskDetailsWindow.Activate();
+            return;
+        }
+
+        if (_petViewModel is null)
+        {
+            return;
+        }
+
+        _diskDetailsWindow = new DiskDetailsWindow(_petViewModel);
+        _diskDetailsWindow.Closed += (_, _) => _diskDetailsWindow = null;
+        _diskDetailsWindow.Show();
+        _diskDetailsWindow.Activate();
+    }
+
     private void SendManualReport() => _ = SendManualReportAsync();
 
     private async Task SendManualReportAsync()
@@ -470,6 +500,8 @@ public partial class App : System.Windows.Application
         _themeSettingsWindow = null;
         _aboutWindow?.Close();
         _aboutWindow = null;
+        _diskDetailsWindow?.Close();
+        _diskDetailsWindow = null;
         _petWindow?.RequestClose();
         Shutdown();
     }
@@ -530,7 +562,7 @@ public partial class App : System.Windows.Application
             var logPath = Path.Combine(logDirectory, "startup-error.log");
             File.AppendAllText(
                 logPath,
-                $"[{BeijingTime.Now:O}] Version 0.9.4{Environment.NewLine}" +
+                $"[{BeijingTime.Now:O}] Version 0.9.6{Environment.NewLine}" +
                 exception + Environment.NewLine + Environment.NewLine);
         }
         catch
