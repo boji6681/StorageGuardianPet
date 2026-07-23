@@ -1,6 +1,13 @@
+// Storage Guardian Pet（硬盘守护精灵）original project.
+// Original concept and product design: boji6681
+// Copyright © 2026 boji6681. All rights reserved.
+// Original repository: https://github.com/boji6681/StorageGuardianPet
+// Project identity: SGP-2026-BOJI6681
+
 using Microsoft.Data.Sqlite;
 using System.IO.Compression;
 using System.Text;
+using StorageGuardianPet.Core;
 using StorageGuardianPet.Core.Models;
 using StorageGuardianPet.Core.Services;
 using StorageGuardianPet.Database;
@@ -26,6 +33,7 @@ internal static class Program
         }
 
         var failures = new List<string>();
+        Run("项目原创身份标记", TestProjectIdentity, failures);
         Run("位置限制", TestPositionClamping, failures);
         Run("无效位置回退", TestInvalidPositionFallback, failures);
         Run("位置保存与读取", TestPositionPersistence, failures);
@@ -56,7 +64,7 @@ internal static class Program
         Console.WriteLine();
         if (failures.Count == 0)
         {
-            Console.WriteLine("全部 26 项自检通过。");
+            Console.WriteLine("全部 27 项自检通过。");
             return 0;
         }
 
@@ -67,6 +75,26 @@ internal static class Program
         }
 
         return 1;
+    }
+
+    private static void TestProjectIdentity()
+    {
+        Assert(ProjectIdentity.OriginalAuthor == "boji6681", "原创作者标记不正确");
+        Assert(ProjectIdentity.ProjectId == "SGP-2026-BOJI6681", "项目唯一编号不正确");
+        Assert(ProjectIdentity.Version == "0.9.4", "项目身份版本没有同步更新");
+        Assert(
+            ProjectIdentity.RepositoryUrl == "https://github.com/boji6681/StorageGuardianPet",
+            "原始项目地址不正确");
+
+        using var manifest = typeof(Program).Assembly.GetManifestResourceStream(
+            "StorageGuardianPet.OriginalityManifest.json");
+        Assert(manifest is not null, "程序集未内嵌原创身份清单");
+        using var reader = new StreamReader(manifest!);
+        var manifestText = reader.ReadToEnd();
+        Assert(manifestText.Contains(ProjectIdentity.ProjectId, StringComparison.Ordinal),
+            "内嵌原创身份清单缺少项目唯一编号");
+        Assert(manifestText.Contains(ProjectIdentity.RepositoryUrl, StringComparison.Ordinal),
+            "内嵌原创身份清单缺少原始项目地址");
     }
 
     private static int VerifyDatabaseCopy(string databasePath)

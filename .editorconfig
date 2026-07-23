@@ -1,0 +1,18 @@
+root = true
+
+[*.cs]
+charset = utf-8
+end_of_line = crlf
+insert_final_newline = true
+file_header_template = Storage Guardian Pet（硬盘守护精灵）original project.\nOriginal concept and product design: boji6681\nCopyright © 2026 boji6681. All rights reserved.\nOriginal repository: https://github.com/boji6681/StorageGuardianPet\nProject identity: SGP-2026-BOJI6681
+dotnet_diagnostic.IDE0073.severity = suggestion
+
+[*.xaml]
+charset = utf-8
+end_of_line = crlf
+insert_final_newline = true
+
+[*.{json,md}]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true

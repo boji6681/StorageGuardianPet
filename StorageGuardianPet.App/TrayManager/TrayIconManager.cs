@@ -1,3 +1,9 @@
+// Storage Guardian Pet（硬盘守护精灵）original project.
+// Original concept and product design: boji6681
+// Copyright © 2026 boji6681. All rights reserved.
+// Original repository: https://github.com/boji6681/StorageGuardianPet
+// Project identity: SGP-2026-BOJI6681
+
 using System.Drawing;
 using System.Windows.Threading;
 using StorageGuardianPet.PetUI;
@@ -31,6 +37,7 @@ public sealed class TrayIconManager : IDisposable
         Action sendReport,
         Action showMailSettings,
         Action showThemeSettings,
+        Action showAbout,
         Action exitApplication)
     {
         _dispatcher = petWindow.Dispatcher;
@@ -48,6 +55,7 @@ public sealed class TrayIconManager : IDisposable
         _sendReportItem = new WinForms.ToolStripMenuItem("立即发送日报");
         var mailSettingsItem = new WinForms.ToolStripMenuItem("邮件设置");
         var themeSettingsItem = new WinForms.ToolStripMenuItem("外观主题（10 套）");
+        var aboutItem = new WinForms.ToolStripMenuItem("关于硬盘桌面助手");
         _autoStartItem = new WinForms.ToolStripMenuItem("开机自动启动");
         var exitItem = new WinForms.ToolStripMenuItem("退出硬盘桌面助手");
 
@@ -59,6 +67,7 @@ public sealed class TrayIconManager : IDisposable
         _sendReportItem.Click += (_, _) => InvokeOnUi(sendReport);
         mailSettingsItem.Click += (_, _) => InvokeOnUi(showMailSettings);
         themeSettingsItem.Click += (_, _) => InvokeOnUi(showThemeSettings);
+        aboutItem.Click += (_, _) => InvokeOnUi(showAbout);
         _autoStartItem.Click += (_, _) => InvokeOnUi(() => _toggleAutoStart());
         exitItem.Click += (_, _) => InvokeOnUi(_exitApplication);
 
@@ -75,6 +84,7 @@ public sealed class TrayIconManager : IDisposable
             new WinForms.ToolStripSeparator(),
             _autoStartItem,
             new WinForms.ToolStripSeparator(),
+            aboutItem,
             exitItem
         ]);
         menu.Opening += (_, _) => UpdateMenuState();

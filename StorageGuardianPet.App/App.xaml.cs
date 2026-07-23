@@ -1,8 +1,15 @@
+// Storage Guardian Pet（硬盘守护精灵）original project.
+// Original concept and product design: boji6681
+// Copyright © 2026 boji6681. All rights reserved.
+// Original repository: https://github.com/boji6681/StorageGuardianPet
+// Project identity: SGP-2026-BOJI6681
+
 using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using System.Windows;
 using System.Windows.Threading;
+using StorageGuardianPet.AboutUI;
 using StorageGuardianPet.Core.Services;
 using StorageGuardianPet.HistoryUI;
 using StorageGuardianPet.PetUI;
@@ -26,6 +33,7 @@ public partial class App : System.Windows.Application
     private HistoryWindow? _historyWindow;
     private MailSettingsWindow? _mailSettingsWindow;
     private ThemeSettingsWindow? _themeSettingsWindow;
+    private AboutWindow? _aboutWindow;
     private ThemeManager? _themeManager;
     private MailSettingsStore? _mailSettingsStore;
     private WindowsCredentialStore? _credentialStore;
@@ -152,6 +160,7 @@ public partial class App : System.Windows.Application
             ToggleAutoStart,
             ShowHistory,
             ShowThemeSettings,
+            ShowAbout,
             ExitApplication,
             showPanelOnStartup,
             requestedDrive);
@@ -167,6 +176,7 @@ public partial class App : System.Windows.Application
             SendManualReport,
             ShowMailSettings,
             ShowThemeSettings,
+            ShowAbout,
             ExitApplication);
         _petViewModel.WriteWarningActivated += OnWriteWarningActivated;
         if (_petViewModel.IsWriteWarning)
@@ -180,6 +190,14 @@ public partial class App : System.Windows.Application
                 StringComparison.OrdinalIgnoreCase)))
         {
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(ShowHistory));
+        }
+
+        if (arguments.Any(argument => string.Equals(
+                argument,
+                "--open-about",
+                StringComparison.OrdinalIgnoreCase)))
+        {
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(ShowAbout));
         }
 
         var skipMonitorIntegration = arguments.Any(argument => string.Equals(
@@ -364,6 +382,20 @@ public partial class App : System.Windows.Application
         _themeSettingsWindow.Activate();
     }
 
+    private void ShowAbout()
+    {
+        if (_aboutWindow is { IsVisible: true })
+        {
+            _aboutWindow.Activate();
+            return;
+        }
+
+        _aboutWindow = new AboutWindow();
+        _aboutWindow.Closed += (_, _) => _aboutWindow = null;
+        _aboutWindow.Show();
+        _aboutWindow.Activate();
+    }
+
     private void SendManualReport() => _ = SendManualReportAsync();
 
     private async Task SendManualReportAsync()
@@ -436,6 +468,8 @@ public partial class App : System.Windows.Application
         _mailSettingsWindow = null;
         _themeSettingsWindow?.Close();
         _themeSettingsWindow = null;
+        _aboutWindow?.Close();
+        _aboutWindow = null;
         _petWindow?.RequestClose();
         Shutdown();
     }
@@ -496,7 +530,7 @@ public partial class App : System.Windows.Application
             var logPath = Path.Combine(logDirectory, "startup-error.log");
             File.AppendAllText(
                 logPath,
-                $"[{BeijingTime.Now:O}] Version 0.9.3{Environment.NewLine}" +
+                $"[{BeijingTime.Now:O}] Version 0.9.4{Environment.NewLine}" +
                 exception + Environment.NewLine + Environment.NewLine);
         }
         catch
