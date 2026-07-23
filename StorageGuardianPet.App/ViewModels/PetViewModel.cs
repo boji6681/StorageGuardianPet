@@ -187,7 +187,7 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
             var disk = FindSelectedIoVolume()?.PhysicalDisk;
             return disk is null
                 ? "类型 --"
-                : $"{disk.BusType} · {disk.MediaType}";
+                : $"{disk.InterfaceDescription ?? disk.BusType} · {disk.MediaType}";
         }
     }
 
@@ -206,18 +206,16 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
                 return "健康 --";
             }
 
-            var healthText = disk.HealthState switch
-            {
-                DiskHealthState.Healthy => "健康",
-                DiskHealthState.Warning => "警告",
-                DiskHealthState.Unhealthy => "异常",
-                _ => "未知"
-            };
-            return disk.WearPercent is >= 0 and <= 100
-                ? $"{healthText} {100 - disk.WearPercent.Value}%"
-                : healthText;
+            return DiskHealthDisplayFormatter.Format(
+                disk.HealthState,
+                disk.MediaType,
+                disk.WearPercent);
         }
     }
+
+    public string SelectedDiskHealthDetailText =>
+        FindSelectedIoVolume()?.PhysicalDisk?.HealthDetail ??
+        "健康百分比仅在设备提供可信寿命数据时显示；机械硬盘不使用 SSD 寿命百分比。";
 
     public string SelectedDiskBrandText =>
         FindSelectedIoVolume()?.PhysicalDisk?.Manufacturer ?? "--";
@@ -235,7 +233,13 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
     {
         get
         {
-            var busType = FindSelectedIoVolume()?.PhysicalDisk?.BusType;
+            var disk = FindSelectedIoVolume()?.PhysicalDisk;
+            if (!string.IsNullOrWhiteSpace(disk?.InterfaceDescription))
+            {
+                return disk.InterfaceDescription;
+            }
+
+            var busType = disk?.BusType;
             return busType switch
             {
                 "NVMe" => "NVM Express",
@@ -708,6 +712,7 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(SelectedDiskConnectionText));
         OnPropertyChanged(nameof(SelectedDiskTemperatureText));
         OnPropertyChanged(nameof(SelectedDiskHealthText));
+        OnPropertyChanged(nameof(SelectedDiskHealthDetailText));
         OnPropertyChanged(nameof(SelectedDiskBrandText));
         OnPropertyChanged(nameof(SelectedDiskModelText));
         OnPropertyChanged(nameof(SelectedDiskFirmwareText));

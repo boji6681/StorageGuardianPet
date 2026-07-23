@@ -9,13 +9,13 @@ using System.Globalization;
 namespace StorageGuardianPet.Core.Services;
 
 /// <summary>
-/// 按硬盘工具常用的十进制容量口径显示设备寿命累计读写量。
+/// 按 CrystalDiskInfo 等硬盘工具的兼容口径显示设备寿命累计读写量。
 /// 这与应用实时统计使用的二进制容量格式刻意分开。
 /// </summary>
 public static class DiskLifetimeFormatter
 {
-    private const decimal DecimalMegabyte = 1_000_000m;
-    private const decimal DecimalGigabyte = 1_000_000_000m;
+    private const decimal ToolMegabyte = 1_048_576m;
+    private const decimal ToolGigabyte = 1_073_741_824m;
 
     public static string Format(long? bytes)
     {
@@ -24,13 +24,13 @@ public static class DiskLifetimeFormatter
             return "--";
         }
 
-        if (bytes < DecimalGigabyte)
+        if (bytes < ToolGigabyte)
         {
-            var megabytes = bytes.Value / DecimalMegabyte;
+            var megabytes = bytes.Value / ToolMegabyte;
             return $"{megabytes.ToString(megabytes >= 100 ? "N0" : "N1", CultureInfo.CurrentCulture)} MB";
         }
 
-        var gigabytes = bytes.Value / DecimalGigabyte;
+        var gigabytes = bytes.Value / ToolGigabyte;
         return $"{gigabytes.ToString("N0", CultureInfo.CurrentCulture)} GB";
     }
 }

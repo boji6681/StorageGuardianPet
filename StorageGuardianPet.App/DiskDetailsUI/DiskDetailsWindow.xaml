@@ -156,12 +156,17 @@
                     <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding SelectedDiskRotationRateText}"
                                Style="{StaticResource ValueStyle}" />
                     <TextBlock Grid.Row="4" Text="温度/健康" Style="{StaticResource LabelStyle}" />
-                    <StackPanel Grid.Row="4" Grid.Column="1" Orientation="Horizontal">
+                    <StackPanel Grid.Row="4" Grid.Column="1" Orientation="Horizontal"
+                                VerticalAlignment="Center"
+                                ToolTip="{Binding SelectedDiskHealthDetailText}">
                         <TextBlock Text="{Binding SelectedDiskTemperatureText}"
-                                   Foreground="{DynamicResource ThemeAccentBrush}" FontWeight="Bold" />
-                        <TextBlock Text="  ·  " Foreground="{DynamicResource ThemeMutedTextBrush}" />
+                                   Foreground="{DynamicResource ThemeAccentBrush}" FontWeight="Bold"
+                                   FontSize="14" VerticalAlignment="Center" />
+                        <TextBlock Text="  ·  " Foreground="{DynamicResource ThemeMutedTextBrush}"
+                                   FontSize="13" VerticalAlignment="Center" />
                         <TextBlock Text="{Binding SelectedDiskHealthText}"
-                                   Foreground="{DynamicResource ThemeHealthBrush}" FontWeight="Bold" />
+                                   Foreground="{DynamicResource ThemeHealthBrush}" FontWeight="Bold"
+                                   FontSize="14" VerticalAlignment="Center" />
                     </StackPanel>
                 </Grid>
             </Border>

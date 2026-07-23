@@ -23,7 +23,9 @@ internal static class WindowsNvmeSmartReader
     private const uint StorageDeviceProtocolSpecificProperty = 50;
     private const uint PropertyStandardQuery = 0;
     private const uint ProtocolTypeNvme = 3;
+    private const uint NvmeDataTypeIdentify = 1;
     private const uint NvmeDataTypeLogPage = 2;
+    private const uint NvmeIdentifyCnsController = 1;
     private const uint NvmeHealthInformationLogPage = 2;
     private const int PropertyQueryHeaderSize = 8;
     private const int ProtocolSpecificDataSize = 40;
@@ -52,6 +54,32 @@ internal static class WindowsNvmeSmartReader
 
         return TryQuery(handle, StorageAdapterProtocolSpecificProperty)
                ?? TryQuery(handle, StorageDeviceProtocolSpecificProperty);
+    }
+
+    public static NvmeIdentitySnapshot? TryReadIdentity(string deviceId)
+    {
+        if (!OperatingSystem.IsWindows() ||
+            !int.TryParse(deviceId, out var physicalDriveNumber) ||
+            physicalDriveNumber < 0)
+        {
+            return null;
+        }
+
+        using var handle = CreateFile(
+            $@"\\.\PhysicalDrive{physicalDriveNumber}",
+            0,
+            FileShare.ReadWrite | FileShare.Delete,
+            IntPtr.Zero,
+            FileMode.Open,
+            0,
+            IntPtr.Zero);
+        if (handle.IsInvalid)
+        {
+            return null;
+        }
+
+        return TryQueryIdentity(handle, StorageAdapterProtocolSpecificProperty)
+               ?? TryQueryIdentity(handle, StorageDeviceProtocolSpecificProperty);
     }
 
     private static NvmeHealthLogSnapshot? TryQuery(
@@ -103,6 +131,61 @@ internal static class WindowsNvmeSmartReader
 
         return NvmeHealthLogParser.TryParse(
             output.AsSpan(absoluteOffset, NvmeHealthLogParser.RequiredLength),
+            out var snapshot)
+            ? snapshot
+            : null;
+    }
+
+    private static NvmeIdentitySnapshot? TryQueryIdentity(
+        SafeFileHandle handle,
+        uint propertyId)
+    {
+        var input = new byte[PropertyQueryHeaderSize + ProtocolSpecificDataSize];
+        BinaryPrimitives.WriteUInt32LittleEndian(input.AsSpan(0, 4), propertyId);
+        BinaryPrimitives.WriteUInt32LittleEndian(input.AsSpan(4, 4), PropertyStandardQuery);
+
+        var protocol = input.AsSpan(PropertyQueryHeaderSize, ProtocolSpecificDataSize);
+        BinaryPrimitives.WriteUInt32LittleEndian(protocol.Slice(0, 4), ProtocolTypeNvme);
+        BinaryPrimitives.WriteUInt32LittleEndian(protocol.Slice(4, 4), NvmeDataTypeIdentify);
+        BinaryPrimitives.WriteUInt32LittleEndian(protocol.Slice(8, 4), NvmeIdentifyCnsController);
+        BinaryPrimitives.WriteUInt32LittleEndian(protocol.Slice(16, 4), ProtocolSpecificDataSize);
+        BinaryPrimitives.WriteUInt32LittleEndian(
+            protocol.Slice(20, 4),
+            NvmeIdentifyControllerParser.RequiredLength);
+
+        var output = new byte[
+            PropertyQueryHeaderSize + ProtocolSpecificDataSize +
+            NvmeIdentifyControllerParser.RequiredLength];
+        if (!DeviceIoControl(
+                handle,
+                IoctlStorageQueryProperty,
+                input,
+                (uint)input.Length,
+                output,
+                (uint)output.Length,
+                out var returnedBytes,
+                IntPtr.Zero) ||
+            returnedBytes < PropertyQueryHeaderSize + ProtocolSpecificDataSize)
+        {
+            return null;
+        }
+
+        var returnedProtocol = output.AsSpan(
+            PropertyQueryHeaderSize,
+            ProtocolSpecificDataSize);
+        var dataOffset = BinaryPrimitives.ReadUInt32LittleEndian(returnedProtocol.Slice(16, 4));
+        var dataLength = BinaryPrimitives.ReadUInt32LittleEndian(returnedProtocol.Slice(20, 4));
+        var absoluteOffset = checked(PropertyQueryHeaderSize + (int)dataOffset);
+        if (dataLength < NvmeIdentifyControllerParser.RequiredLength ||
+            absoluteOffset < PropertyQueryHeaderSize + ProtocolSpecificDataSize ||
+            absoluteOffset + NvmeIdentifyControllerParser.RequiredLength > returnedBytes ||
+            absoluteOffset + NvmeIdentifyControllerParser.RequiredLength > output.Length)
+        {
+            return null;
+        }
+
+        return NvmeIdentifyControllerParser.TryParse(
+            output.AsSpan(absoluteOffset, NvmeIdentifyControllerParser.RequiredLength),
             out var snapshot)
             ? snapshot
             : null;

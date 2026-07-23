@@ -32,7 +32,9 @@ public static class StorageDeviceBrandResolver
         ("SOLIDIGM", "Solidigm"),
         ("PLEXTOR", "Plextor"),
         ("ADATA", "ADATA"),
-        ("LEXAR", "Lexar")
+        ("LEXAR", "Lexar"),
+        ("FANXIANG", "Fanxiang"),
+        ("GLOWAY", "GLOWAY")
     ];
 
     public static string? Resolve(string? reportedManufacturer, string? model)
