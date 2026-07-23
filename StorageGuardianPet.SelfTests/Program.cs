@@ -44,6 +44,10 @@ internal static class Program
         Run("固定北京时间边界", TestBeijingTimeBoundary, failures);
         Run("电脑开机时长格式化", TestSystemUptimeFormatting, failures);
         Run("NVMe SMART 日志解析", TestNvmeHealthLogParsing, failures);
+        Run("NVMe 控制器身份解析", TestNvmeIdentityParsing, failures);
+        Run("ATA 设备身份与转速解析", TestAtaIdentityParsing, failures);
+        Run("ATA SMART 与健康状态解析", TestAtaSmartParsing, failures);
+        Run("健康状态显示不混淆百分比", TestDiskHealthDisplay, failures);
         Run("硬盘寿命读写量格式化", TestDiskLifetimeFormatting, failures);
         Run("硬盘厂商品牌识别", TestStorageDeviceBrandResolution, failures);
         Run("按卷隔离读写统计", TestVolumeIoIsolation, failures);
@@ -66,7 +70,7 @@ internal static class Program
         Console.WriteLine();
         if (failures.Count == 0)
         {
-            Console.WriteLine("全部 29 项自检通过。");
+            Console.WriteLine("全部 33 项自检通过。");
             return 0;
         }
 
@@ -83,7 +87,7 @@ internal static class Program
     {
         Assert(ProjectIdentity.OriginalAuthor == "boji6681", "原创作者标记不正确");
         Assert(ProjectIdentity.ProjectId == "SGP-2026-BOJI6681", "项目唯一编号不正确");
-        Assert(ProjectIdentity.Version == "0.9.5", "项目身份版本没有同步更新");
+        Assert(ProjectIdentity.Version == "0.9.6", "项目身份版本没有同步更新");
         Assert(
             ProjectIdentity.RepositoryUrl == "https://github.com/boji6681/StorageGuardianPet",
             "原始项目地址不正确");
@@ -311,6 +315,85 @@ internal static class Program
             "未报告的 NVMe 数据单位没有保持为空");
     }
 
+    private static void TestNvmeIdentityParsing()
+    {
+        var data = new byte[NvmeIdentifyControllerParser.RequiredLength];
+        Encoding.ASCII.GetBytes("2139GJ466105".PadRight(20)).CopyTo(data, 4);
+        Encoding.ASCII.GetBytes("WDS500G1X0E-00AFY0".PadRight(40)).CopyTo(data, 24);
+        Encoding.ASCII.GetBytes("614600WD".PadRight(8)).CopyTo(data, 64);
+
+        Assert(NvmeIdentifyControllerParser.TryParse(data, out var parsed),
+            "NVMe Identify Controller 解析失败");
+        Assert(parsed?.SerialNumber == "2139GJ466105", "NVMe 厂商序列号解析错误");
+        Assert(parsed?.Model == "WDS500G1X0E-00AFY0", "NVMe 型号解析错误");
+        Assert(parsed?.FirmwareVersion == "614600WD", "NVMe 固件解析错误");
+    }
+
+    private static void TestAtaIdentityParsing()
+    {
+        var data = new byte[AtaIdentifyParser.RequiredLength];
+        WriteAtaString(data, 10, 10, "179HL69MS");
+        WriteAtaString(data, 23, 4, "MS2OA810");
+        WriteAtaString(data, 27, 20, "TOSHIBA DT01ACA100");
+        WriteAtaWord(data, 76, 0x000E);
+        WriteAtaWord(data, 77, 0x0004);
+        WriteAtaWord(data, 82, 0x0001);
+        WriteAtaWord(data, 217, 7200);
+
+        Assert(AtaIdentifyParser.TryParse(data, out var parsed),
+            "ATA IDENTIFY DEVICE 解析失败");
+        Assert(parsed?.SerialNumber == "179HL69MS", "ATA 序列号解析错误");
+        Assert(parsed?.Model == "TOSHIBA DT01ACA100", "ATA 型号解析错误");
+        Assert(parsed?.FirmwareVersion == "MS2OA810", "ATA 固件解析错误");
+        Assert(parsed?.SpindleSpeedRpm == 7200, "机械硬盘转速解析错误");
+        Assert(parsed?.CurrentTransferMode == "SATA/300", "当前 SATA 模式解析错误");
+        Assert(parsed?.MaximumTransferMode == "SATA/600", "最大 SATA 模式解析错误");
+        Assert(parsed?.SmartSupported == true, "ATA SMART 支持位解析错误");
+    }
+
+    private static void TestAtaSmartParsing()
+    {
+        var data = new byte[AtaSmartDataParser.RequiredLength];
+        var thresholds = new byte[AtaSmartDataParser.RequiredLength];
+        WriteSmartAttribute(data, 0, 0x09, 100, 100, 11_358);
+        WriteSmartAttribute(data, 1, 0x0C, 100, 100, 893);
+        WriteSmartAttribute(data, 2, 0xC2, 100, 100, 36);
+        WriteSmartAttribute(data, 3, 0x05, 100, 100, 0);
+        WriteSmartThreshold(thresholds, 0, 0x09, 0);
+        WriteSmartThreshold(thresholds, 1, 0x0C, 0);
+        WriteSmartThreshold(thresholds, 2, 0xC2, 0);
+        WriteSmartThreshold(thresholds, 3, 0x05, 16);
+
+        Assert(AtaSmartDataParser.TryParse(data, thresholds, false, out var parsed),
+            "ATA SMART 数据解析失败");
+        Assert(parsed?.TemperatureCelsius == 36, "ATA SMART 温度解析错误");
+        Assert(parsed?.PowerOnHours == 11_358, "ATA SMART 通电时间解析错误");
+        Assert(parsed?.PowerCycleCount == 893, "ATA SMART 通电次数解析错误");
+        Assert(parsed?.HealthState == DiskHealthState.Healthy,
+            "正常 ATA SMART 数据被错误标记为警告");
+
+        WriteSmartAttribute(data, 3, 0x05, 100, 100, 2);
+        Assert(AtaSmartDataParser.TryParse(data, thresholds, false, out var warning),
+            "ATA SMART 警告数据解析失败");
+        Assert(warning?.HealthState == DiskHealthState.Warning &&
+               warning.HealthDetail?.Contains("重映射扇区", StringComparison.Ordinal) == true,
+            "机械硬盘关键扇区异常没有给出明确原因");
+    }
+
+    private static void TestDiskHealthDisplay()
+    {
+        Assert(
+            DiskHealthDisplayFormatter.Format(DiskHealthState.Healthy, "SSD", 2) ==
+            "健康度 98%",
+            "SSD 健康百分比显示错误");
+        Assert(
+            DiskHealthDisplayFormatter.Format(DiskHealthState.Warning, "SSD", 0) == "警告",
+            "警告状态仍错误拼接为警告 100%");
+        Assert(
+            DiskHealthDisplayFormatter.Format(DiskHealthState.Healthy, "HDD", 0) == "健康",
+            "机械硬盘被错误显示 SSD 寿命百分比");
+    }
+
     private static void TestDiskLifetimeFormatting()
     {
         Assert(DiskLifetimeFormatter.Format(null) == "--", "空寿命数据没有显示为 --");
@@ -327,6 +410,12 @@ internal static class Program
         Assert(
             StorageDeviceBrandResolver.Resolve("SAMSUNG", "SSD 990 PRO") == "Samsung",
             "Samsung 厂商名称规范化失败");
+        Assert(
+            StorageDeviceBrandResolver.Resolve(null, "GLOWAY STK480GS3-S7") == "GLOWAY",
+            "GLOWAY 型号品牌识别失败");
+        Assert(
+            StorageDeviceBrandResolver.Resolve(null, "Fanxiang FF520") == "Fanxiang",
+            "Fanxiang 型号品牌识别失败");
         Assert(
             StorageDeviceBrandResolver.Resolve(null, "TEST NVME SSD") is null,
             "未知型号被错误识别为厂商品牌");
@@ -958,4 +1047,51 @@ internal static class Program
         }
     }
 
+    private static void WriteAtaString(
+        byte[] target,
+        int startWord,
+        int wordCount,
+        string value)
+    {
+        var bytes = Encoding.ASCII.GetBytes(value.PadRight(wordCount * 2));
+        for (var index = 0; index < bytes.Length; index += 2)
+        {
+            target[startWord * 2 + index] = bytes[index + 1];
+            target[startWord * 2 + index + 1] = bytes[index];
+        }
+    }
+
+    private static void WriteAtaWord(byte[] target, int wordIndex, ushort value) =>
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(
+            target.AsSpan(wordIndex * 2, 2),
+            value);
+
+    private static void WriteSmartAttribute(
+        byte[] target,
+        int index,
+        byte id,
+        byte current,
+        byte worst,
+        long rawValue)
+    {
+        var offset = 2 + index * 12;
+        target[offset] = id;
+        target[offset + 3] = current;
+        target[offset + 4] = worst;
+        for (var rawIndex = 0; rawIndex < 6; rawIndex++)
+        {
+            target[offset + 5 + rawIndex] = (byte)(rawValue >> (rawIndex * 8));
+        }
+    }
+
+    private static void WriteSmartThreshold(
+        byte[] target,
+        int index,
+        byte id,
+        byte threshold)
+    {
+        var offset = 2 + index * 12;
+        target[offset] = id;
+        target[offset + 1] = threshold;
+    }
 }

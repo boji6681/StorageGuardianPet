@@ -31,4 +31,6 @@ public sealed record PhysicalDiskHealthSnapshot(
     long? LifetimeReadBytes = null,
     long? LifetimeWriteBytes = null,
     string? CurrentTransferMode = null,
-    string? MaximumTransferMode = null);
+    string? MaximumTransferMode = null,
+    string? InterfaceDescription = null,
+    string? HealthDetail = null);

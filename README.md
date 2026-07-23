@@ -2,7 +2,7 @@
 
 一个基于 C#、.NET 8 和 WPF 的 Windows 桌面宠物式存储监控助手。程序以透明桌宠和任务栏通知区域图标常驻，不显示传统主窗口。
 
-当前源码版本：**0.9.5**
+当前源码版本：**0.9.6**
 
 - 原始创意与产品设计：**[boji6681](https://github.com/boji6681)**
 - 项目唯一编号：`SGP-2026-BOJI6681`
@@ -17,7 +17,10 @@
 - 按北京时间统计每日和每小时的磁盘读取量、写入量及应用 Top 5；
 - SQLite 历史数据库，支持每日磁盘汇总和每小时应用读写明细；
 - 独立硬盘设备详情窗口，展示品牌、型号、固件、序列号、接口、传输模式和机械硬盘转速；
-- NVMe SMART 温度、健康度、通电时间、通电次数及硬盘寿命主机总读取/写入；
+- NVMe 控制器真实序列号、SMART 温度、健康度、通电时间、通电次数及硬盘寿命主机总读取/写入；
+- 直连 SATA/ATA 支持 IDENTIFY DEVICE 和 SMART 只读解析，读取设备本体身份、SATA 速率、机械转速、通电次数及通电时间；
+- USB/UASP 转 SATA 设备自动尝试 SAT 穿透，成功时区分外部 USB 连接与内部 SATA 设备；
+- 健康状态与 SSD 剩余寿命分开解释，机械硬盘不再显示误导性的“警告 100%”；
 - SMTP 邮件日报与 Excel 附件，每个北京时间自然日最多成功发送一次；
 - 每日写入超过 100 GB 时触发宠物和托盘告警；
 - 10 套 UI、Logo 和桌面宠物主题，默认使用“樱花粉云朵猫”；
@@ -77,7 +80,7 @@ dotnet restore .\StorageGuardianPet.SelfTests\StorageGuardianPet.SelfTests.cspro
 dotnet run --project .\StorageGuardianPet.SelfTests\StorageGuardianPet.SelfTests.csproj -c Release
 ```
 
-当前版本包含 29 项自检，覆盖项目原创身份、盘符切换、北京时间边界、NVMe SMART 解析、硬盘寿命格式化、厂商品牌识别、小时统计、SQLite 升级与恢复、日报回退、便携目录和 SMTP 密码加密等逻辑。
+当前版本包含 33 项自检，覆盖项目原创身份、盘符切换、北京时间边界、NVMe/ATA 身份与 SMART 解析、健康状态语义、厂商品牌识别、小时统计、SQLite 升级与恢复、日报回退、便携目录和 SMTP 密码加密等逻辑。
 
 ## 隐私与数据安全
 

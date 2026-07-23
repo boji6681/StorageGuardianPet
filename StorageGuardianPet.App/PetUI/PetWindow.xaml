@@ -431,7 +431,8 @@
                                 </Border>
                                 <Border CornerRadius="7" Background="{DynamicResource ThemeHealthSoftBrush}" Padding="5,3">
                                     <TextBlock Text="{Binding SelectedDiskHealthText}" Foreground="{DynamicResource ThemeHealthBrush}"
-                                               FontSize="9.5" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                               FontSize="9.5" FontWeight="SemiBold" HorizontalAlignment="Center"
+                                               ToolTip="{Binding SelectedDiskHealthDetailText}" />
                                 </Border>
                             </UniformGrid>
                             <Grid Grid.Row="4">
