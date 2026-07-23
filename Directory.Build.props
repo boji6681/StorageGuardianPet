@@ -1,0 +1,27 @@
+<Project>
+  <!--
+    Storage Guardian Pet original project identity.
+    Copyright © 2026 boji6681. All rights reserved.
+    Original repository: https://github.com/boji6681/StorageGuardianPet
+  -->
+  <PropertyGroup>
+    <Authors>boji6681</Authors>
+    <Company>boji6681</Company>
+    <Copyright>Copyright © 2026 boji6681. All rights reserved.</Copyright>
+    <RepositoryUrl>https://github.com/boji6681/StorageGuardianPet</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageProjectUrl>https://github.com/boji6681/StorageGuardianPet</PackageProjectUrl>
+    <NeutralLanguage>zh-CN</NeutralLanguage>
+    <!-- 正式发行物只显示产品版本；Git 提交证据由仓库与 Release 标签保存。 -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="OriginalAuthor" Value="boji6681" />
+    <AssemblyMetadata Include="OriginalRepository" Value="https://github.com/boji6681/StorageGuardianPet" />
+    <AssemblyMetadata Include="ProjectIdentity" Value="SGP-2026-BOJI6681" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)OriginalityManifest.json"
+                      Link="OriginalityManifest.json"
+                      LogicalName="StorageGuardianPet.OriginalityManifest.json" />
+  </ItemGroup>
+</Project>

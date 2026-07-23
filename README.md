@@ -2,7 +2,11 @@
 
 一个基于 C#、.NET 8 和 WPF 的 Windows 桌面宠物式存储监控助手。程序以透明桌宠和任务栏通知区域图标常驻，不显示传统主窗口。
 
-当前源码版本：**0.9.3**
+当前源码版本：**0.9.4**
+
+- 原始创意与产品设计：**[boji6681](https://github.com/boji6681)**
+- 项目唯一编号：`SGP-2026-BOJI6681`
+- 原始项目地址：<https://github.com/boji6681/StorageGuardianPet>
 
 ![十套桌面宠物主题](StorageGuardianPet.App/Resources/Themes/theme-mascots-preview.png)
 
@@ -16,6 +20,7 @@
 - SMTP 邮件日报与 Excel 附件，每个北京时间自然日最多成功发送一次；
 - 每日写入超过 100 GB 时触发宠物和托盘告警；
 - 10 套 UI、Logo 和桌面宠物主题，默认使用“樱花粉云朵猫”；
+- 正式“关于”页面，显示原创作者、项目唯一编号和可点击的原始仓库地址；
 - 便携目录设计，数据库、设置、报表、日志和运行组件统一存放在 EXE 主目录；
 - 开机自启默认关闭，仅在用户主动开启后创建当前用户注册表项。
 
@@ -71,7 +76,7 @@ dotnet restore .\StorageGuardianPet.SelfTests\StorageGuardianPet.SelfTests.cspro
 dotnet run --project .\StorageGuardianPet.SelfTests\StorageGuardianPet.SelfTests.csproj -c Release
 ```
 
-当前版本包含 26 项自检，覆盖盘符切换、北京时间边界、SMART 解析、小时统计、SQLite 升级与恢复、日报回退、便携目录和 SMTP 密码加密等逻辑。
+当前版本包含 27 项自检，覆盖项目原创身份、盘符切换、北京时间边界、SMART 解析、小时统计、SQLite 升级与恢复、日报回退、便携目录和 SMTP 密码加密等逻辑。
 
 ## 隐私与数据安全
 
@@ -88,4 +93,8 @@ SMTP 密码在本地便携版中使用 Windows DPAPI 加密，不以明文保存
 
 ## 许可
 
-当前仓库为私有项目，未授予公开复制、分发或再许可权限。
+本仓库公开用于查看原始项目和版本历史，但未授予独立复制、修改、分发、再许可或商业使用权限。完整条款见 [LICENSE.md](LICENSE.md)。
+
+Copyright © 2026 **boji6681**. All rights reserved.
+
+原创身份详情见 [COPYRIGHT.md](COPYRIGHT.md)、[NOTICE.md](NOTICE.md) 和内嵌的 `OriginalityManifest.json`。
