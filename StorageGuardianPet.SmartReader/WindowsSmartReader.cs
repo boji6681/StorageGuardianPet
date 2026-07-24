@@ -111,6 +111,14 @@ public sealed partial class WindowsSmartReader
                     ConvertAtaHostUnitsToBytes(
                         ata?.Smart?.HostWritesRawUnits,
                         ata?.Smart?.HostCounterUnitBytes);
+                var lifetimeReadDisplayGigabytes =
+                    ata?.Smart?.HostCounterDisplayMode == AtaHostCounterDisplayMode.RawGigabytes
+                        ? PositiveOrNull(ata.Smart.HostReadsRawUnits)
+                        : null;
+                var lifetimeWriteDisplayGigabytes =
+                    ata?.Smart?.HostCounterDisplayMode == AtaHostCounterDisplayMode.RawGigabytes
+                        ? PositiveOrNull(ata.Smart.HostWritesRawUnits)
+                        : null;
                 var evidence = BuildEvidence(
                     nvme,
                     nvmeIdentity,
@@ -157,7 +165,10 @@ public sealed partial class WindowsSmartReader
                     healthDetail,
                     evidence,
                     ata?.Smart?.MatchedRuleId,
-                    ata?.RulePackVersion));
+                    ata?.RulePackVersion,
+                    lifetimeReadDisplayGigabytes,
+                    lifetimeWriteDisplayGigabytes,
+                    ata?.Smart?.RawAttributes));
             }
         }
 

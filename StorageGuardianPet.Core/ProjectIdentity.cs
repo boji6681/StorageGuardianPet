@@ -13,7 +13,7 @@ public static class ProjectIdentity
 {
     public const string ProductName = "Storage Guardian Pet（硬盘守护精灵）";
     public const string DisplayName = "硬盘桌面助手";
-    public const string Version = "0.9.7";
+    public const string Version = "0.9.8";
     public const string OriginalAuthor = "boji6681";
     public const string ProjectId = "SGP-2026-BOJI6681";
     public const string RepositoryUrl = "https://github.com/boji6681/StorageGuardianPet";

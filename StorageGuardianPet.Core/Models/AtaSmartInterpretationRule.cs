@@ -16,6 +16,16 @@ public enum AtaSmartLifeEncoding
 }
 
 /// <summary>
+/// 厂商主机读写计数的展示口径。内部仍统一换算为字节，只有经厂商文档确认
+/// “原始值就是 GB”时，界面才直接显示原始 GB，避免十进制 GB 与 GiB 二次换算。
+/// </summary>
+public enum AtaHostCounterDisplayMode
+{
+    NormalizedBytes,
+    RawGigabytes
+}
+
+/// <summary>
 /// SATA 厂商 SMART 属性解释规则。规则必须同时约束型号、固件和属性签名，
 /// 避免仅凭品牌名称套用错误倍率。
 /// </summary>
@@ -31,6 +41,8 @@ public sealed record AtaSmartInterpretationRule
     public byte? HostReadAttributeId { get; init; }
     public byte? HostWriteAttributeId { get; init; }
     public long? HostUnitBytes { get; init; }
+    public AtaHostCounterDisplayMode HostDisplayMode { get; init; } =
+        AtaHostCounterDisplayMode.NormalizedBytes;
     public DiskEvidenceConfidence Confidence { get; init; } = DiskEvidenceConfidence.Unverified;
     public string SourceTitle { get; init; } = string.Empty;
     public string SourceUrl { get; init; } = string.Empty;

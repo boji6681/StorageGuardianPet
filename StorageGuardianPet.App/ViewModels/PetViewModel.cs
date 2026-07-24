@@ -5,6 +5,7 @@
 // Project identity: SGP-2026-BOJI6681
 
 using System.ComponentModel;
+using System.IO;
 using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Threading;
@@ -248,6 +249,14 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
         }
     }
 
+    public Visibility SelectedDiskLifeVisibility =>
+        string.Equals(
+            FindSelectedIoVolume()?.PhysicalDisk?.MediaType,
+            "SSD",
+            StringComparison.OrdinalIgnoreCase)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
     public string SelectedDiskBrandText =>
         FindSelectedIoVolume()?.PhysicalDisk?.Manufacturer ?? "--";
 
@@ -325,7 +334,9 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
         get
         {
             var disk = FindSelectedIoVolume()?.PhysicalDisk;
-            return disk?.LifetimeReadBytes is long bytes
+            return disk?.LifetimeReadDisplayGigabytes is long rawGigabytes
+                ? DiskLifetimeFormatter.FormatRawGigabytes(rawGigabytes)
+                : disk?.LifetimeReadBytes is long bytes
                 ? DiskLifetimeFormatter.Format(bytes)
                 : disk is null
                     ? "--"
@@ -338,7 +349,9 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
         get
         {
             var disk = FindSelectedIoVolume()?.PhysicalDisk;
-            return disk?.LifetimeWriteBytes is long bytes
+            return disk?.LifetimeWriteDisplayGigabytes is long rawGigabytes
+                ? DiskLifetimeFormatter.FormatRawGigabytes(rawGigabytes)
+                : disk?.LifetimeWriteBytes is long bytes
                 ? DiskLifetimeFormatter.Format(bytes)
                 : disk is null
                     ? "--"
@@ -385,6 +398,30 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
                 ? $"规则：{disk.MatchedRuleId} · 规则包 {disk.RulePackVersion ?? "未知"}"
                 : $"规则：未匹配厂商解释规则 · 规则包 {disk.RulePackVersion ?? "未知"}";
         }
+    }
+
+    /// <summary>
+    /// 将当前设备的身份、来源证据和原始 SMART 属性写入便携目录。
+    /// 完整序列号不会写入文件，便于用户安全地提交规则样本。
+    /// </summary>
+    public string ExportSelectedDiskDiagnostics()
+    {
+        var volume = FindSelectedIoVolume() ??
+                     throw new InvalidOperationException("尚未收到所选盘符的监控快照。");
+        var disk = volume.PhysicalDisk ??
+                   throw new InvalidOperationException("所选盘符暂时没有物理硬盘信息。");
+        var layout = PortableStorageLayout.FromApplicationDirectory(AppContext.BaseDirectory);
+        layout.EnsureDirectories();
+        var safeDeviceId = string.Concat(
+            disk.DeviceId.Select(character =>
+                Path.GetInvalidFileNameChars().Contains(character) ? '_' : character));
+        var fileName = $"disk-{safeDeviceId}-{BeijingTime.Now:yyyyMMdd-HHmmss}.json";
+        var path = Path.Combine(layout.DiagnosticLogDirectory, fileName);
+        File.WriteAllText(
+            path,
+            DiskDiagnosticDocumentBuilder.CreateJson(disk, volume.VolumeId),
+            new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        return path;
     }
 
     public string TodayReadText
@@ -799,6 +836,7 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(SelectedDiskHealthDetailText));
         OnPropertyChanged(nameof(SelectedDiskStatusText));
         OnPropertyChanged(nameof(SelectedDiskLifeText));
+        OnPropertyChanged(nameof(SelectedDiskLifeVisibility));
         OnPropertyChanged(nameof(SelectedDiskBrandText));
         OnPropertyChanged(nameof(SelectedDiskModelText));
         OnPropertyChanged(nameof(SelectedDiskFirmwareText));

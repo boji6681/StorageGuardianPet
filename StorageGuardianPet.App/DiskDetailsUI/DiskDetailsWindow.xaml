@@ -9,8 +9,8 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="硬盘桌面助手 - 设备详情"
-        Width="760" Height="710"
-        MinWidth="720" MinHeight="670"
+        Width="760" Height="735"
+        MinWidth="720" MinHeight="690"
         WindowStartupLocation="CenterScreen"
         ResizeMode="CanMinimize"
         Background="{DynamicResource ThemePanelBrush}"
@@ -92,8 +92,13 @@
                 <TextBlock Text="{Binding SelectedVolumeName}" Margin="0,5,0,0"
                            Foreground="{DynamicResource ThemePrimaryBrush}" FontWeight="SemiBold" />
             </StackPanel>
-            <Button Grid.Column="2" Content="关闭" Style="{StaticResource CloseButtonStyle}"
-                    VerticalAlignment="Center" Click="CloseButton_Click" />
+            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Content="导出诊断" Style="{StaticResource CloseButtonStyle}"
+                        Padding="14,10" Margin="0,0,8,0" Click="ExportDiagnosticsButton_Click"
+                        ToolTip="保存脱敏后的设备身份、可信度和原始 SMART 属性" />
+                <Button Content="关闭" Style="{StaticResource CloseButtonStyle}"
+                        VerticalAlignment="Center" Click="CloseButton_Click" />
+            </StackPanel>
         </Grid>
 
         <Grid Grid.Row="1" Margin="0,0,0,12">
@@ -110,7 +115,6 @@
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
                     <Grid.RowDefinitions>
-                        <RowDefinition Height="32" />
                         <RowDefinition Height="32" />
                         <RowDefinition Height="32" />
                         <RowDefinition Height="32" />
@@ -145,7 +149,6 @@
                         <RowDefinition Height="32" />
                         <RowDefinition Height="32" />
                         <RowDefinition Height="32" />
-                        <RowDefinition Height="32" />
                     </Grid.RowDefinitions>
                     <TextBlock Grid.ColumnSpan="2" Text="连接与状态" FontSize="16" FontWeight="Bold" />
                     <TextBlock Grid.Row="1" Text="接口" Style="{StaticResource LabelStyle}" />
@@ -158,23 +161,35 @@
                     <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding SelectedDiskRotationRateText}"
                                Style="{StaticResource ValueStyle}" />
                     <TextBlock Grid.Row="4" Text="温度/状态" Style="{StaticResource LabelStyle}" />
-                    <StackPanel Grid.Row="4" Grid.Column="1" Orientation="Horizontal"
-                                VerticalAlignment="Center" HorizontalAlignment="Left"
-                                ToolTip="{Binding SelectedDiskHealthDetailText}">
-                        <TextBlock Text="{Binding SelectedDiskTemperatureText}"
-                                   Foreground="{DynamicResource ThemeAccentBrush}" FontWeight="Bold"
-                                   FontSize="15" VerticalAlignment="Center" />
-                        <TextBlock Text="  ·  " Foreground="{DynamicResource ThemeMutedTextBrush}"
-                                   FontSize="15" VerticalAlignment="Center" />
-                        <TextBlock Text="{Binding SelectedDiskStatusText}"
-                                   Foreground="{DynamicResource ThemeHealthBrush}" FontWeight="Bold"
-                                   FontSize="15" VerticalAlignment="Center" />
-                    </StackPanel>
-                    <TextBlock Grid.Row="5" Text="寿命剩余" Style="{StaticResource LabelStyle}" />
-                    <TextBlock Grid.Row="5" Grid.Column="1" Text="{Binding SelectedDiskLifeText}"
-                               Foreground="{DynamicResource ThemeHealthBrush}" FontWeight="Bold"
-                               FontSize="14" VerticalAlignment="Center"
-                               ToolTip="{Binding SelectedDiskHealthDetailText}" />
+                    <Grid Grid.Row="4" Grid.Column="1"
+                          ToolTip="{Binding SelectedDiskHealthDetailText}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="8" />
+                            <ColumnDefinition Width="112" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
+                                    HorizontalAlignment="Left">
+                            <TextBlock Text="{Binding SelectedDiskTemperatureText}"
+                                       Foreground="{DynamicResource ThemeAccentBrush}" FontWeight="Bold"
+                                       FontSize="15" VerticalAlignment="Center" />
+                            <TextBlock Text="  ·  " Foreground="{DynamicResource ThemeMutedTextBrush}"
+                                       FontSize="15" VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding SelectedDiskStatusText}"
+                                       Foreground="{DynamicResource ThemeHealthBrush}" FontWeight="Bold"
+                                       FontSize="15" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <Border Grid.Column="2" Height="26" CornerRadius="13"
+                                Visibility="{Binding SelectedDiskLifeVisibility}"
+                                Background="{DynamicResource ThemeSurfaceAltBrush}"
+                                BorderBrush="{DynamicResource ThemeBorderBrush}" BorderThickness="1">
+                            <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource ThemeHealthBrush}"
+                                       FontWeight="Bold" FontSize="13">
+                                <Run Text="寿命 " /><Run Text="{Binding SelectedDiskLifeText}" />
+                            </TextBlock>
+                        </Border>
+                    </Grid>
                 </Grid>
             </Border>
         </Grid>
@@ -184,8 +199,9 @@
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
-                <TextBlock Text="硬盘寿命数据" FontSize="16" FontWeight="Bold" />
+                <TextBlock Text="硬盘寿命与助手累计" FontSize="16" FontWeight="Bold" />
                 <UniformGrid Grid.Row="1" Columns="4" Margin="0,17,0,0">
                     <StackPanel>
                         <TextBlock Text="主机总读取" Style="{StaticResource LabelStyle}" />
@@ -208,24 +224,36 @@
                                    Foreground="{DynamicResource ThemeTextBrush}" FontSize="18" FontWeight="Bold" />
                     </StackPanel>
                 </UniformGrid>
+                <Border Grid.Row="2" Margin="0,13,0,0" Padding="12,7" CornerRadius="9"
+                        Background="{DynamicResource ThemeSurfaceAltBrush}">
+                    <TextBlock HorizontalAlignment="Center" TextWrapping="Wrap"
+                               Foreground="{DynamicResource ThemeSecondaryTextBrush}">
+                        <Run Text="助手累计（自监控启用）  读取 " />
+                        <Run Text="{Binding CumulativeReadText}" FontWeight="Bold"
+                             Foreground="{DynamicResource ThemeReadBrush}" />
+                        <Run Text="  ·  写入 " />
+                        <Run Text="{Binding CumulativeWriteText}" FontWeight="Bold"
+                             Foreground="{DynamicResource ThemeWriteBrush}" />
+                    </TextBlock>
+                </Border>
             </Grid>
         </Border>
 
-        <Border Grid.Row="3" CornerRadius="14" Padding="16"
+        <Border Grid.Row="3" CornerRadius="14" Padding="14"
                 Background="{DynamicResource ThemeSurfaceAltBrush}"
                 BorderBrush="{DynamicResource ThemeBorderBrush}" BorderThickness="1">
             <StackPanel>
                 <TextBlock Text="数据来源与可信度" FontWeight="Bold" />
-                <TextBlock Margin="0,8,0,0" TextWrapping="Wrap"
+                <TextBlock Margin="0,6,0,0" TextWrapping="Wrap"
                            Foreground="{DynamicResource ThemeTextBrush}" FontWeight="SemiBold"
                            Text="{Binding SelectedDiskEvidenceSummaryText}" />
-                <TextBlock Margin="0,5,0,0" TextWrapping="Wrap"
+                <TextBlock Margin="0,4,0,0" TextWrapping="Wrap"
                            Foreground="{DynamicResource ThemePrimaryBrush}"
                            Text="{Binding SelectedDiskRuleText}" />
-                <TextBlock Margin="0,8,0,0" TextWrapping="Wrap"
+                <TextBlock Margin="0,5,0,0" TextWrapping="Wrap"
                            Foreground="{DynamicResource ThemeSecondaryTextBrush}"
-                           Text="主机总读取/写入来自整块物理硬盘的寿命累计数据，不等同于今日统计或助手安装后的监控累计。传输模式格式为“当前模式 | 最大支持模式”。多个盘符属于同一块物理硬盘时，这些设备数据相同。" />
-                <TextBlock Margin="0,8,0,0" TextWrapping="Wrap"
+                           Text="主机总读写是整块物理盘的寿命累计；助手累计从本程序监控启用后计算，两者口径不同。传输模式格式为“当前 | 最大”。同一物理盘的多个盘符共享设备寿命数据。" />
+                <TextBlock Margin="0,5,0,0" TextWrapping="Wrap"
                            Foreground="{DynamicResource ThemeMutedTextBrush}"
                            Text="{Binding SelectedDiskEvidenceIssueText}" />
             </StackPanel>

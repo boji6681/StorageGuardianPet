@@ -52,6 +52,8 @@ internal static class Program
         Run("健康状态显示不混淆百分比", TestDiskHealthDisplay, failures);
         Run("硬盘字段来源与未验证状态", TestDiskEvidenceFormatting, failures);
         Run("硬盘寿命读写量格式化", TestDiskLifetimeFormatting, failures);
+        Run("ATA 厂商 GB 展示口径", TestAtaVendorGigabyteDisplay, failures);
+        Run("脱敏硬盘诊断文档", TestDiskDiagnosticDocument, failures);
         Run("硬盘厂商品牌识别", TestStorageDeviceBrandResolution, failures);
         Run("按卷隔离读写统计", TestVolumeIoIsolation, failures);
         Run("同应用多进程合并", TestApplicationAggregation, failures);
@@ -73,7 +75,7 @@ internal static class Program
         Console.WriteLine();
         if (failures.Count == 0)
         {
-            Console.WriteLine("全部 36 项自检通过。");
+            Console.WriteLine("全部 38 项自检通过。");
             return 0;
         }
 
@@ -90,7 +92,7 @@ internal static class Program
     {
         Assert(ProjectIdentity.OriginalAuthor == "boji6681", "原创作者标记不正确");
         Assert(ProjectIdentity.ProjectId == "SGP-2026-BOJI6681", "项目唯一编号不正确");
-        Assert(ProjectIdentity.Version == "0.9.7", "项目身份版本没有同步更新");
+        Assert(ProjectIdentity.Version == "0.9.8", "项目身份版本没有同步更新");
         Assert(
             ProjectIdentity.RepositoryUrl == "https://github.com/boji6681/StorageGuardianPet",
             "原始项目地址不正确");
@@ -456,8 +458,12 @@ internal static class Program
         Assert(verified?.WearPercent == 24, "SSD 寿命剩余没有按厂商规则解释");
         Assert(verified?.HostReadsRawUnits == 18_785 &&
                verified.HostWritesRawUnits == 26_089 &&
-               verified.HostCounterUnitBytes == 1_000_000_000,
+               verified.HostCounterUnitBytes == 1_000_000_000 &&
+               verified.HostCounterDisplayMode == AtaHostCounterDisplayMode.RawGigabytes,
             "Kingston 主机总读写没有按 1 GB 单位解释");
+        Assert(verified?.RawAttributes?.Any(item =>
+                   item.Id == 0xF2 && item.RawValue == 18_785) == true,
+            "ATA 原始 SMART 属性没有保留给诊断导出");
         Assert(verified?.MatchedRuleId == "ata.kingston.a400.s1z.phison.v1",
             "解析结果没有记录命中的规则编号");
         Assert(verified?.HealthState == DiskHealthState.Unknown,
@@ -514,6 +520,56 @@ internal static class Program
         Assert(
             DiskLifetimeFormatter.Format(1_073_741_824) == "1 GB",
             "硬盘寿命数据没有使用硬盘工具兼容口径");
+    }
+
+    private static void TestAtaVendorGigabyteDisplay()
+    {
+        Assert(
+            DiskLifetimeFormatter.FormatRawGigabytes(18_785) == "18,785 GB",
+            "厂商定义的原始 GB 被错误二次换算");
+        Assert(
+            DiskLifetimeFormatter.Format(18_785_000_000_000) != "18,785 GB",
+            "测试前提无效：统一字节口径意外等于厂商原始 GB 口径");
+    }
+
+    private static void TestDiskDiagnosticDocument()
+    {
+        var disk = new PhysicalDiskHealthSnapshot(
+            "0",
+            "KINGSTON SA400S37240G",
+            "50026B7380634C6B",
+            "SSD",
+            "SATA",
+            DiskHealthState.Healthy,
+            43,
+            null,
+            24,
+            22_166,
+            null,
+            null,
+            ["C:"],
+            Manufacturer: "Kingston",
+            FirmwareVersion: "S1Z40102",
+            PowerCycleCount: 2_859,
+            MatchedRuleId: "ata.kingston.a400.s1z.phison.v1",
+            RulePackVersion: "test",
+            LifetimeReadDisplayGigabytes: 18_785,
+            LifetimeWriteDisplayGigabytes: 26_089,
+            RawSmartAttributes:
+            [
+                new AtaSmartAttributeSnapshot(0xF2, 100, 100, 18_785, null)
+            ]);
+        var json = DiskDiagnosticDocumentBuilder.CreateJson(
+            disk,
+            "C:",
+            new DateTimeOffset(2026, 7, 24, 8, 0, 0, TimeSpan.FromHours(8)));
+
+        Assert(!json.Contains("50026B7380634C6B", StringComparison.Ordinal),
+            "诊断文档泄露完整序列号");
+        Assert(json.Contains("****4C6B", StringComparison.Ordinal) &&
+               json.Contains("18785", StringComparison.Ordinal) &&
+               json.Contains("ata.kingston.a400.s1z.phison.v1", StringComparison.Ordinal),
+            "诊断文档缺少脱敏身份、原始属性或规则编号");
     }
 
     private static void TestStorageDeviceBrandResolution()

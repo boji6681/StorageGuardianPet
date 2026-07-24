@@ -36,4 +36,7 @@ public sealed record PhysicalDiskHealthSnapshot(
     string? HealthDetail = null,
     IReadOnlyList<DiskFieldEvidence>? Evidence = null,
     string? MatchedRuleId = null,
-    string? RulePackVersion = null);
+    string? RulePackVersion = null,
+    long? LifetimeReadDisplayGigabytes = null,
+    long? LifetimeWriteDisplayGigabytes = null,
+    IReadOnlyList<AtaSmartAttributeSnapshot>? RawSmartAttributes = null);

@@ -24,4 +24,18 @@ public sealed record AtaSmartSnapshot(
     DiskEvidenceConfidence InterpretationConfidence = DiskEvidenceConfidence.Unverified,
     string? InterpretationSource = null,
     string? InterpretationReferenceUrl = null,
-    bool HasUnverifiedVendorCounters = false);
+    bool HasUnverifiedVendorCounters = false,
+    AtaHostCounterDisplayMode HostCounterDisplayMode =
+        AtaHostCounterDisplayMode.NormalizedBytes,
+    IReadOnlyList<AtaSmartAttributeSnapshot>? RawAttributes = null);
+
+/// <summary>
+/// 原样保留的 ATA SMART 属性，用于本地诊断导出和后续规则验证；
+/// 不对厂商私有 raw 值做未经验证的单位解释。
+/// </summary>
+public sealed record AtaSmartAttributeSnapshot(
+    byte Id,
+    byte Current,
+    byte Worst,
+    long RawValue,
+    byte? Threshold);

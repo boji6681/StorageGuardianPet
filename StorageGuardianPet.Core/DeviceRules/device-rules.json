@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "packVersion": "2026.07.24.1",
+  "packVersion": "2026.07.24.2",
   "generatedAtUtc": "2026-07-24T06:00:00+00:00",
   "ataRules": [
     {
@@ -14,6 +14,7 @@
       "hostReadAttributeId": 242,
       "hostWriteAttributeId": 241,
       "hostUnitBytes": 1000000000,
+      "hostDisplayMode": "RawGigabytes",
       "confidence": "CrossVerified",
       "sourceTitle": "Kingston Phison SMART Attribute Details",
       "sourceUrl": "https://media.kingston.com/support/downloads/MKP_521_Phison_SMART_attribute.pdf",

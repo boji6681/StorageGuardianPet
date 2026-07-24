@@ -82,6 +82,17 @@ public static class AtaSmartDataParser
         var hasUnverifiedVendorCounters = isSolidState &&
                                           ruleMatch is null &&
                                           attributes.Keys.Any(id => id is 0xE7 or 0xF1 or 0xF2);
+        var rawAttributes = attributes.Values
+            .OrderBy(attribute => attribute.Id)
+            .Select(attribute => new AtaSmartAttributeSnapshot(
+                attribute.Id,
+                attribute.Current,
+                attribute.Worst,
+                attribute.RawValue,
+                thresholdValues.TryGetValue(attribute.Id, out var threshold)
+                    ? threshold
+                    : null))
+            .ToArray();
 
         snapshot = new AtaSmartSnapshot(
             temperature,
@@ -97,7 +108,9 @@ public static class AtaSmartDataParser
             ruleMatch?.Rule.Confidence ?? DiskEvidenceConfidence.Unverified,
             ruleMatch?.Rule.SourceTitle,
             ruleMatch?.Rule.SourceUrl,
-            hasUnverifiedVendorCounters);
+            hasUnverifiedVendorCounters,
+            ruleMatch?.Rule.HostDisplayMode ?? AtaHostCounterDisplayMode.NormalizedBytes,
+            rawAttributes);
         return true;
     }
 
