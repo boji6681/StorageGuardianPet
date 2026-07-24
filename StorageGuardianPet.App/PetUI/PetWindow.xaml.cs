@@ -213,6 +213,13 @@ public partial class PetWindow : Window
 
     private void PetRoot_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
+        // Popup 位于 PetRoot 的逻辑树中，面板内按钮的预览鼠标事件也会经过这里。
+        // 只允许桌宠本体开始拖动，不能截获盘符、排行和设备详情等面板控件。
+        if (InfoPopup.IsOpen && InfoPanel.IsMouseOver)
+        {
+            return;
+        }
+
         if (e.ClickCount >= 2)
         {
             InfoPopup.IsOpen = !InfoPopup.IsOpen;
