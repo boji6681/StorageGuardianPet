@@ -183,11 +183,14 @@
                                 Visibility="{Binding SelectedDiskLifeVisibility}"
                                 Background="{DynamicResource ThemeSurfaceAltBrush}"
                                 BorderBrush="{DynamicResource ThemeBorderBrush}" BorderThickness="1">
-                            <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center"
-                                       Foreground="{DynamicResource ThemeHealthBrush}"
-                                       FontWeight="Bold" FontSize="13">
-                                <Run Text="寿命 " /><Run Text="{Binding SelectedDiskLifeText}" />
-                            </TextBlock>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center"
+                                        VerticalAlignment="Center">
+                                <TextBlock Text="寿命 " Foreground="{DynamicResource ThemeHealthBrush}"
+                                           FontWeight="Bold" FontSize="13" />
+                                <TextBlock Text="{Binding SelectedDiskLifeText, Mode=OneWay}"
+                                           Foreground="{DynamicResource ThemeHealthBrush}"
+                                           FontWeight="Bold" FontSize="13" />
+                            </StackPanel>
                         </Border>
                     </Grid>
                 </Grid>
@@ -226,15 +229,16 @@
                 </UniformGrid>
                 <Border Grid.Row="2" Margin="0,13,0,0" Padding="12,7" CornerRadius="9"
                         Background="{DynamicResource ThemeSurfaceAltBrush}">
-                    <TextBlock HorizontalAlignment="Center" TextWrapping="Wrap"
-                               Foreground="{DynamicResource ThemeSecondaryTextBrush}">
-                        <Run Text="助手累计（自监控启用）  读取 " />
-                        <Run Text="{Binding CumulativeReadText}" FontWeight="Bold"
-                             Foreground="{DynamicResource ThemeReadBrush}" />
-                        <Run Text="  ·  写入 " />
-                        <Run Text="{Binding CumulativeWriteText}" FontWeight="Bold"
-                             Foreground="{DynamicResource ThemeWriteBrush}" />
-                    </TextBlock>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                        <TextBlock Text="助手累计（自监控启用）  读取 "
+                                   Foreground="{DynamicResource ThemeSecondaryTextBrush}" />
+                        <TextBlock Text="{Binding CumulativeReadText, Mode=OneWay}" FontWeight="Bold"
+                                   Foreground="{DynamicResource ThemeReadBrush}" />
+                        <TextBlock Text="  ·  写入 "
+                                   Foreground="{DynamicResource ThemeSecondaryTextBrush}" />
+                        <TextBlock Text="{Binding CumulativeWriteText, Mode=OneWay}" FontWeight="Bold"
+                                   Foreground="{DynamicResource ThemeWriteBrush}" />
+                    </StackPanel>
                 </Border>
             </Grid>
         </Border>

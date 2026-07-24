@@ -9,8 +9,8 @@
     <Product>硬盘桌面助手监控服务</Product>
     <Description>硬盘桌面助手按卷应用读写监控服务</Description>
     <Company>boji6681</Company>
-    <Version>0.9.8</Version>
-    <FileVersion>0.9.8.0</FileVersion>
+    <Version>0.9.8.1</Version>
+    <FileVersion>0.9.8.1</FileVersion>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>

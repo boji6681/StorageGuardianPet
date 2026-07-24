@@ -23,7 +23,7 @@ public sealed class IntegratedMonitorInstaller
     public const string InstallArgument = "--install-monitor-service";
     private const string ServiceName = "StorageGuardianPetMonitor";
     private const string EmbeddedResourceName = "StorageGuardianPet.Embedded.MonitorService";
-    private const string ExpectedVersion = "0.9.8.0";
+    private const string ExpectedVersion = "0.9.8.1";
 
     public static string InstalledServicePath => CurrentLayout.MonitorServicePath;
 
@@ -166,7 +166,7 @@ public sealed class IntegratedMonitorInstaller
             ]);
             RunScRequired(["start", ServiceName]);
             WriteInstallLog(
-                $"内嵌监控组件 0.9.8 已安装并启动。旧数据迁移 {migration.MigratedFileCount} 个文件。" +
+                $"内嵌监控组件 0.9.8.1 已安装并启动。旧数据迁移 {migration.MigratedFileCount} 个文件。" +
                 (migration.Warnings.Count == 0
                     ? string.Empty
                     : Environment.NewLine + string.Join(Environment.NewLine, migration.Warnings)));
