@@ -20,9 +20,9 @@ public static class DiskHealthDisplayFormatter
     {
         if (healthState == DiskHealthState.Healthy &&
             string.Equals(mediaType, "SSD", StringComparison.OrdinalIgnoreCase) &&
-            wearPercent is >= 0 and <= 100)
+            wearPercent is >= 0)
         {
-            return $"健康度 {100 - wearPercent.Value}%";
+            return $"寿命 {Math.Max(0, 100 - wearPercent.Value)}%";
         }
 
         return healthState switch

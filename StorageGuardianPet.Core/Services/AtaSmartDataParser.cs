@@ -23,6 +23,14 @@ public static class AtaSmartDataParser
         ReadOnlySpan<byte> thresholds,
         bool isSolidState,
         out AtaSmartSnapshot? snapshot)
+        => TryParse(data, thresholds, isSolidState, null, out snapshot);
+
+    public static bool TryParse(
+        ReadOnlySpan<byte> data,
+        ReadOnlySpan<byte> thresholds,
+        bool isSolidState,
+        AtaSmartRuleMatch? ruleMatch,
+        out AtaSmartSnapshot? snapshot)
     {
         snapshot = null;
         if (data.Length < RequiredLength)
@@ -48,10 +56,14 @@ public static class AtaSmartDataParser
             .Select(attribute => attribute.Id)
             .ToArray();
 
-        string? healthDetail = null;
+        string? healthDetail = thresholdValues.Count == 0
+            ? "设备未返回 SMART 阈值表，健康状态需结合系统报告。"
+            : null;
         var healthState = failedThresholds.Length > 0
             ? DiskHealthState.Warning
-            : DiskHealthState.Healthy;
+            : thresholdValues.Count > 0
+                ? DiskHealthState.Healthy
+                : DiskHealthState.Unknown;
         if (failedThresholds.Length > 0)
         {
             healthDetail = $"SMART 属性 {string.Join(", ", failedThresholds.Select(id => $"0x{id:X2}"))} 已达到阈值";
@@ -62,22 +74,37 @@ public static class AtaSmartDataParser
         }
 
         var temperature = ReadTemperature(attributes);
-        var remainingLife = isSolidState && attributes.TryGetValue(0xE7, out var lifeLeft) &&
-                            lifeLeft.Current is > 0 and <= 100
-            ? lifeLeft.Current
-            : (byte?)null;
+        var remainingLife = isSolidState
+            ? ReadRemainingLife(attributes, ruleMatch?.Rule)
+            : null;
+        var hostReads = ReadRuleRaw(attributes, ruleMatch?.Rule.HostReadAttributeId);
+        var hostWrites = ReadRuleRaw(attributes, ruleMatch?.Rule.HostWriteAttributeId);
+        var hasUnverifiedVendorCounters = isSolidState &&
+                                          ruleMatch is null &&
+                                          attributes.Keys.Any(id => id is 0xE7 or 0xF1 or 0xF2);
 
         snapshot = new AtaSmartSnapshot(
             temperature,
-            remainingLife is byte remaining ? 100 - remaining : null,
+            remainingLife is int remaining ? 100 - remaining : null,
             ReadRaw(attributes, 0x09),
             ReadRaw(attributes, 0x0C),
-            ReadRaw(attributes, 0xF2),
-            ReadRaw(attributes, 0xF1),
+            hostReads,
+            hostWrites,
             healthState,
-            healthDetail);
+            healthDetail,
+            ruleMatch?.Rule.HostUnitBytes,
+            ruleMatch?.Rule.RuleId,
+            ruleMatch?.Rule.Confidence ?? DiskEvidenceConfidence.Unverified,
+            ruleMatch?.Rule.SourceTitle,
+            ruleMatch?.Rule.SourceUrl,
+            hasUnverifiedVendorCounters);
         return true;
     }
+
+    public static IReadOnlyCollection<byte> ReadAttributeIds(ReadOnlySpan<byte> data) =>
+        data.Length < RequiredLength
+            ? Array.Empty<byte>()
+            : ReadAttributes(data).Keys.OrderBy(id => id).ToArray();
 
     private static Dictionary<byte, SmartAttribute> ReadAttributes(ReadOnlySpan<byte> data)
     {
@@ -159,6 +186,34 @@ public static class AtaSmartDataParser
         var celsius = (int)(raw.Value & 0xFF);
         return celsius is >= 1 and <= 125 ? celsius : null;
     }
+
+    private static int? ReadRemainingLife(
+        IReadOnlyDictionary<byte, SmartAttribute> attributes,
+        AtaSmartInterpretationRule? rule)
+    {
+        if (rule?.RemainingLifeAttributeId is not byte id ||
+            !attributes.TryGetValue(id, out var attribute))
+        {
+            return null;
+        }
+
+        var value = rule.RemainingLifeEncoding switch
+        {
+            AtaSmartLifeEncoding.RawLowByteRemainingPercent =>
+                (int)(attribute.RawValue & 0xFF),
+            AtaSmartLifeEncoding.NormalizedCurrentRemainingPercent => attribute.Current,
+            AtaSmartLifeEncoding.RawLowByteUsedPercent =>
+                100 - (int)(attribute.RawValue & 0xFF),
+            AtaSmartLifeEncoding.NormalizedCurrentUsedPercent => 100 - attribute.Current,
+            _ => -1
+        };
+        return value is >= 0 and <= 100 ? value : null;
+    }
+
+    private static long? ReadRuleRaw(
+        IReadOnlyDictionary<byte, SmartAttribute> attributes,
+        byte? id) =>
+        id is byte attributeId ? ReadRaw(attributes, attributeId) : null;
 
     private static long? ReadRaw(
         IReadOnlyDictionary<byte, SmartAttribute> attributes,

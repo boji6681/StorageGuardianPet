@@ -214,8 +214,39 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
     }
 
     public string SelectedDiskHealthDetailText =>
-        FindSelectedIoVolume()?.PhysicalDisk?.HealthDetail ??
-        "健康百分比仅在设备提供可信寿命数据时显示；机械硬盘不使用 SSD 寿命百分比。";
+        BuildSelectedDiskHealthDetail();
+
+    public string SelectedDiskStatusText
+    {
+        get
+        {
+            var disk = FindSelectedIoVolume()?.PhysicalDisk;
+            return disk is null
+                ? "状态待确认"
+                : DiskHealthDisplayFormatter.Format(disk.HealthState, null, null);
+        }
+    }
+
+    public string SelectedDiskLifeText
+    {
+        get
+        {
+            var disk = FindSelectedIoVolume()?.PhysicalDisk;
+            if (disk is null)
+            {
+                return "--";
+            }
+
+            if (!string.Equals(disk.MediaType, "SSD", StringComparison.OrdinalIgnoreCase))
+            {
+                return "不适用";
+            }
+
+            return disk.WearPercent is int used
+                ? $"{Math.Max(0, 100 - used)}%"
+                : FormatMissingDiskField(disk, DiskEvidenceFields.LifeRemaining);
+        }
+    }
 
     public string SelectedDiskBrandText =>
         FindSelectedIoVolume()?.PhysicalDisk?.Manufacturer ?? "--";
@@ -227,7 +258,9 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
         FindSelectedIoVolume()?.PhysicalDisk?.FirmwareVersion ?? "--";
 
     public string SelectedDiskSerialNumberText =>
-        FindSelectedIoVolume()?.PhysicalDisk?.SerialNumber ?? "--";
+        FindSelectedIoVolume()?.PhysicalDisk is { } disk
+            ? disk.SerialNumber ?? FormatMissingDiskField(disk, DiskEvidenceFields.Identity)
+            : "--";
 
     public string SelectedDiskInterfaceText
     {
@@ -261,7 +294,7 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
             }
 
             return disk.CurrentTransferMode is null && disk.MaximumTransferMode is null
-                ? "--"
+                ? FormatMissingDiskField(disk, DiskEvidenceFields.TransferMode)
                 : $"{disk.CurrentTransferMode ?? "--"} | {disk.MaximumTransferMode ?? "--"}";
         }
     }
@@ -283,25 +316,76 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
 
             return string.Equals(disk.MediaType, "SSD", StringComparison.OrdinalIgnoreCase)
                 ? "SSD"
-                : "--";
+                : FormatMissingDiskField(disk, DiskEvidenceFields.RotationRate);
         }
     }
 
-    public string SelectedDiskLifetimeReadText =>
-        DiskLifetimeFormatter.Format(FindSelectedIoVolume()?.PhysicalDisk?.LifetimeReadBytes);
+    public string SelectedDiskLifetimeReadText
+    {
+        get
+        {
+            var disk = FindSelectedIoVolume()?.PhysicalDisk;
+            return disk?.LifetimeReadBytes is long bytes
+                ? DiskLifetimeFormatter.Format(bytes)
+                : disk is null
+                    ? "--"
+                    : FormatMissingDiskField(disk, DiskEvidenceFields.LifetimeRead);
+        }
+    }
 
-    public string SelectedDiskLifetimeWriteText =>
-        DiskLifetimeFormatter.Format(FindSelectedIoVolume()?.PhysicalDisk?.LifetimeWriteBytes);
+    public string SelectedDiskLifetimeWriteText
+    {
+        get
+        {
+            var disk = FindSelectedIoVolume()?.PhysicalDisk;
+            return disk?.LifetimeWriteBytes is long bytes
+                ? DiskLifetimeFormatter.Format(bytes)
+                : disk is null
+                    ? "--"
+                    : FormatMissingDiskField(disk, DiskEvidenceFields.LifetimeWrite);
+        }
+    }
 
     public string SelectedDiskPowerCycleText =>
-        FindSelectedIoVolume()?.PhysicalDisk?.PowerCycleCount is long count
-            ? $"{count:N0} 次"
+        FindSelectedIoVolume()?.PhysicalDisk is { } cycleDisk
+            ? cycleDisk.PowerCycleCount is long count
+                ? $"{count:N0} 次"
+                : FormatMissingDiskField(cycleDisk, DiskEvidenceFields.PowerCycles)
             : "--";
 
     public string SelectedDiskPowerOnHoursText =>
-        FindSelectedIoVolume()?.PhysicalDisk?.PowerOnHours is long hours
-            ? $"{hours:N0} 小时"
+        FindSelectedIoVolume()?.PhysicalDisk is { } hourDisk
+            ? hourDisk.PowerOnHours is long hours
+                ? $"{hours:N0} 小时"
+                : FormatMissingDiskField(hourDisk, DiskEvidenceFields.PowerOnHours)
             : "--";
+
+    public string SelectedDiskEvidenceSummaryText =>
+        DiskEvidenceFormatter.FormatSummary(FindSelectedIoVolume()?.PhysicalDisk?.Evidence);
+
+    public string SelectedDiskEvidenceIssueText =>
+        DiskEvidenceFormatter.FormatIssues(FindSelectedIoVolume()?.PhysicalDisk?.Evidence);
+
+    public string SelectedDiskRuleText
+    {
+        get
+        {
+            var disk = FindSelectedIoVolume()?.PhysicalDisk;
+            if (disk is null)
+            {
+                return "规则：尚未收到设备快照";
+            }
+
+            if (string.Equals(disk.BusType, "NVMe", StringComparison.OrdinalIgnoreCase))
+            {
+                return "规则：NVMe 标准协议解析（不依赖 SATA 厂商属性表）";
+            }
+
+            return disk.MatchedRuleId is not null
+                ? $"规则：{disk.MatchedRuleId} · 规则包 {disk.RulePackVersion ?? "未知"}"
+                : $"规则：未匹配厂商解释规则 · 规则包 {disk.RulePackVersion ?? "未知"}";
+        }
+    }
 
     public string TodayReadText
     {
@@ -713,6 +797,8 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(SelectedDiskTemperatureText));
         OnPropertyChanged(nameof(SelectedDiskHealthText));
         OnPropertyChanged(nameof(SelectedDiskHealthDetailText));
+        OnPropertyChanged(nameof(SelectedDiskStatusText));
+        OnPropertyChanged(nameof(SelectedDiskLifeText));
         OnPropertyChanged(nameof(SelectedDiskBrandText));
         OnPropertyChanged(nameof(SelectedDiskModelText));
         OnPropertyChanged(nameof(SelectedDiskFirmwareText));
@@ -724,6 +810,38 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(SelectedDiskLifetimeWriteText));
         OnPropertyChanged(nameof(SelectedDiskPowerCycleText));
         OnPropertyChanged(nameof(SelectedDiskPowerOnHoursText));
+        OnPropertyChanged(nameof(SelectedDiskEvidenceSummaryText));
+        OnPropertyChanged(nameof(SelectedDiskEvidenceIssueText));
+        OnPropertyChanged(nameof(SelectedDiskRuleText));
+    }
+
+    private string BuildSelectedDiskHealthDetail()
+    {
+        var disk = FindSelectedIoVolume()?.PhysicalDisk;
+        if (disk is null)
+        {
+            return "尚未收到硬盘健康快照。";
+        }
+
+        var healthEvidence = disk.Evidence?
+            .FirstOrDefault(item => item.Field == DiskEvidenceFields.Health);
+        var lifeEvidence = disk.Evidence?
+            .FirstOrDefault(item => item.Field == DiskEvidenceFields.LifeRemaining);
+        return string.Join(
+            "；",
+            new[] { disk.HealthDetail, healthEvidence?.Detail, lifeEvidence?.Detail }
+                .Where(item => !string.IsNullOrWhiteSpace(item))
+                .Distinct(StringComparer.Ordinal));
+    }
+
+    private static string FormatMissingDiskField(
+        PhysicalDiskHealthSnapshot disk,
+        string field)
+    {
+        var evidence = disk.Evidence?.FirstOrDefault(item => item.Field == field);
+        return evidence?.Confidence == DiskEvidenceConfidence.Unverified
+            ? "--（解释未验证）"
+            : "--（设备未提供）";
     }
 
     private VolumeIoSnapshot? FindSelectedIoVolume()

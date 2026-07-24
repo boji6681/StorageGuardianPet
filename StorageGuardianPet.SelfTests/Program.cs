@@ -47,7 +47,10 @@ internal static class Program
         Run("NVMe 控制器身份解析", TestNvmeIdentityParsing, failures);
         Run("ATA 设备身份与转速解析", TestAtaIdentityParsing, failures);
         Run("ATA SMART 与健康状态解析", TestAtaSmartParsing, failures);
+        Run("ATA 规则型号固件属性三重匹配", TestAtaRuleMatching, failures);
+        Run("ATA 厂商计数可信解释与诚实降级", TestAtaVendorInterpretation, failures);
         Run("健康状态显示不混淆百分比", TestDiskHealthDisplay, failures);
+        Run("硬盘字段来源与未验证状态", TestDiskEvidenceFormatting, failures);
         Run("硬盘寿命读写量格式化", TestDiskLifetimeFormatting, failures);
         Run("硬盘厂商品牌识别", TestStorageDeviceBrandResolution, failures);
         Run("按卷隔离读写统计", TestVolumeIoIsolation, failures);
@@ -70,7 +73,7 @@ internal static class Program
         Console.WriteLine();
         if (failures.Count == 0)
         {
-            Console.WriteLine("全部 33 项自检通过。");
+            Console.WriteLine("全部 36 项自检通过。");
             return 0;
         }
 
@@ -87,7 +90,7 @@ internal static class Program
     {
         Assert(ProjectIdentity.OriginalAuthor == "boji6681", "原创作者标记不正确");
         Assert(ProjectIdentity.ProjectId == "SGP-2026-BOJI6681", "项目唯一编号不正确");
-        Assert(ProjectIdentity.Version == "0.9.6", "项目身份版本没有同步更新");
+        Assert(ProjectIdentity.Version == "0.9.7", "项目身份版本没有同步更新");
         Assert(
             ProjectIdentity.RepositoryUrl == "https://github.com/boji6681/StorageGuardianPet",
             "原始项目地址不正确");
@@ -313,6 +316,11 @@ internal static class Program
         Assert(
             NvmeHealthLogParser.ConvertDataUnitsToBytes(0) is null,
             "未报告的 NVMe 数据单位没有保持为空");
+
+        log[5] = 125;
+        Assert(NvmeHealthLogParser.TryParse(log, out var overLife) &&
+               overLife?.PercentageUsed == 125,
+            "NVMe Percentage Used 超过 100 时被错误截断");
     }
 
     private static void TestNvmeIdentityParsing()
@@ -384,14 +392,120 @@ internal static class Program
     {
         Assert(
             DiskHealthDisplayFormatter.Format(DiskHealthState.Healthy, "SSD", 2) ==
-            "健康度 98%",
-            "SSD 健康百分比显示错误");
+            "寿命 98%",
+            "SSD 寿命百分比显示错误");
         Assert(
             DiskHealthDisplayFormatter.Format(DiskHealthState.Warning, "SSD", 0) == "警告",
             "警告状态仍错误拼接为警告 100%");
         Assert(
             DiskHealthDisplayFormatter.Format(DiskHealthState.Healthy, "HDD", 0) == "健康",
             "机械硬盘被错误显示 SSD 寿命百分比");
+    }
+
+    private static void TestAtaRuleMatching()
+    {
+        var pack = DeviceRulePackLoader.LoadDefault();
+        Assert(pack.SchemaVersion == 1 && pack.AtaRules.Length > 0,
+            "内嵌设备规则包没有正确加载");
+
+        byte[] attributes = [0x09, 0x0C, 0xC2, 0xE7, 0xF1, 0xF2];
+        var match = AtaSmartRuleMatcher.Match(
+            pack,
+            "KINGSTON SA400S37240G",
+            "S1Z40102",
+            attributes);
+        Assert(match?.Rule.RuleId == "ata.kingston.a400.s1z.phison.v1",
+            "Kingston A400 样机规则没有命中");
+        Assert(AtaSmartRuleMatcher.Match(
+                pack,
+                "KINGSTON SA400S37240G",
+                "UNKNOWN",
+                attributes) is null,
+            "固件不匹配时仍错误套用厂商规则");
+        Assert(AtaSmartRuleMatcher.Match(
+                pack,
+                "KINGSTON SA400S37240G",
+                "S1Z40102",
+                [0x09, 0x0C, 0xE7, 0xF1]) is null,
+            "属性签名不完整时仍错误套用厂商规则");
+    }
+
+    private static void TestAtaVendorInterpretation()
+    {
+        var data = new byte[AtaSmartDataParser.RequiredLength];
+        WriteSmartAttribute(data, 0, 0x09, 100, 100, 22_166);
+        WriteSmartAttribute(data, 1, 0x0C, 100, 100, 2_859);
+        WriteSmartAttribute(data, 2, 0xC2, 43, 66, 43);
+        WriteSmartAttribute(data, 3, 0xE7, 76, 76, 76);
+        WriteSmartAttribute(data, 4, 0xF1, 100, 100, 26_089);
+        WriteSmartAttribute(data, 5, 0xF2, 100, 100, 18_785);
+        var pack = DeviceRulePackLoader.LoadDefault();
+        var rule = AtaSmartRuleMatcher.Match(
+            pack,
+            "KINGSTON SA400S37240G",
+            "S1Z40102",
+            AtaSmartDataParser.ReadAttributeIds(data));
+
+        Assert(AtaSmartDataParser.TryParse(
+                data,
+                Array.Empty<byte>(),
+                true,
+                rule,
+                out var verified),
+            "匹配规则后的 ATA SMART 数据解析失败");
+        Assert(verified?.WearPercent == 24, "SSD 寿命剩余没有按厂商规则解释");
+        Assert(verified?.HostReadsRawUnits == 18_785 &&
+               verified.HostWritesRawUnits == 26_089 &&
+               verified.HostCounterUnitBytes == 1_000_000_000,
+            "Kingston 主机总读写没有按 1 GB 单位解释");
+        Assert(verified?.MatchedRuleId == "ata.kingston.a400.s1z.phison.v1",
+            "解析结果没有记录命中的规则编号");
+        Assert(verified?.HealthState == DiskHealthState.Unknown,
+            "缺少 SMART 阈值表时被错误宣告为健康");
+
+        Assert(AtaSmartDataParser.TryParse(
+                data,
+                Array.Empty<byte>(),
+                true,
+                null,
+                out var unverified),
+            "未匹配规则时 ATA SMART 基础解析失败");
+        Assert(unverified is not null &&
+               unverified.WearPercent is null &&
+               unverified.HostReadsRawUnits is null &&
+               unverified.HostWritesRawUnits is null &&
+               unverified.HasUnverifiedVendorCounters,
+            "未匹配规则时仍猜测厂商寿命或主机总读写数据");
+    }
+
+    private static void TestDiskEvidenceFormatting()
+    {
+        DiskFieldEvidence[] evidence =
+        [
+            new(
+                DiskEvidenceFields.Identity,
+                "NVMe Identify Controller",
+                DiskEvidenceConfidence.ProtocolVerified,
+                "协议身份"),
+            new(
+                DiskEvidenceFields.LifetimeRead,
+                "未匹配设备规则",
+                DiskEvidenceConfidence.Unverified,
+                "主机总读取解释未验证"),
+            new(
+                DiskEvidenceFields.PowerCycles,
+                "设备未提供",
+                DiskEvidenceConfidence.Unavailable,
+                "设备未提供通电次数")
+        ];
+        var summary = DiskEvidenceFormatter.FormatSummary(evidence);
+        var issues = DiskEvidenceFormatter.FormatIssues(evidence);
+        Assert(summary.Contains("协议验证 1 项", StringComparison.Ordinal) &&
+               summary.Contains("解释未验证 1 项", StringComparison.Ordinal),
+            "字段来源汇总不正确");
+        Assert(issues.Contains("主机总读取解释未验证", StringComparison.Ordinal) &&
+               issues.Contains("设备未提供通电次数", StringComparison.Ordinal),
+            "未验证或未提供字段没有明确说明");
     }
 
     private static void TestDiskLifetimeFormatting()

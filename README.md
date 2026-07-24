@@ -2,7 +2,7 @@
 
 一个基于 C#、.NET 8 和 WPF 的 Windows 桌面宠物式存储监控助手。程序以透明桌宠和任务栏通知区域图标常驻，不显示传统主窗口。
 
-当前源码版本：**0.9.6**
+当前源码版本：**0.9.7**
 
 - 原始创意与产品设计：**[boji6681](https://github.com/boji6681)**
 - 项目唯一编号：`SGP-2026-BOJI6681`
@@ -21,6 +21,10 @@
 - 直连 SATA/ATA 支持 IDENTIFY DEVICE 和 SMART 只读解析，读取设备本体身份、SATA 速率、机械转速、通电次数及通电时间；
 - USB/UASP 转 SATA 设备自动尝试 SAT 穿透，成功时区分外部 USB 连接与内部 SATA 设备；
 - 健康状态与 SSD 剩余寿命分开解释，机械硬盘不再显示误导性的“警告 100%”；
+- 硬盘字段新增来源与可信等级：协议验证、厂商验证、交叉验证、系统报告、解释未验证和设备未提供；
+- NVMe 主机读写、寿命、通电信息严格按 NVMe SMART/Health 标准字段解析，保留 Percentage Used 超过 100 的合法值；
+- SATA 厂商属性必须同时匹配完整型号、固件和 SMART 属性签名后才进行单位换算，未命中规则时不再按品牌猜测；
+- 内置可审计设备规则包，首个规则针对 Kingston A400/S1Z 样机，以 Kingston 官方 SMART 文档并结合开源工具行为交叉验证；
 - SMTP 邮件日报与 Excel 附件，每个北京时间自然日最多成功发送一次；
 - 每日写入超过 100 GB 时触发宠物和托盘告警；
 - 10 套 UI、Logo 和桌面宠物主题，默认使用“樱花粉云朵猫”；
@@ -80,7 +84,19 @@ dotnet restore .\StorageGuardianPet.SelfTests\StorageGuardianPet.SelfTests.cspro
 dotnet run --project .\StorageGuardianPet.SelfTests\StorageGuardianPet.SelfTests.csproj -c Release
 ```
 
-当前版本包含 33 项自检，覆盖项目原创身份、盘符切换、北京时间边界、NVMe/ATA 身份与 SMART 解析、健康状态语义、厂商品牌识别、小时统计、SQLite 升级与恢复、日报回退、便携目录和 SMTP 密码加密等逻辑。
+当前版本包含 36 项自检，覆盖项目原创身份、盘符切换、北京时间边界、NVMe/ATA 身份与 SMART 解析、型号/固件/属性三重规则匹配、未验证数据降级、字段来源、健康状态语义、厂商品牌识别、小时统计、SQLite 升级与恢复、日报回退、便携目录和 SMTP 密码加密等逻辑。
+
+## 硬盘数据解释原则
+
+1. NVMe 标准字段优先，使用 NVMe Identify Controller 与 SMART/Health Information Log；
+2. ATA 身份和链路使用 IDENTIFY DEVICE 标准字；
+3. SATA 厂商 SMART 属性只有在型号、固件和属性签名唯一命中规则时才换算；
+4. Windows 存储管理数据标记为“系统报告”，不会冒充厂商原始 SMART；
+5. 无法确认的字段显示“解释未验证”，设备没有返回的字段显示“设备未提供”，两者都不会伪造为 0。
+
+ATA 设备若没有返回 SMART 阈值表，不会仅凭“没有读到异常”就宣告健康；此时健康状态回退为明确标注的 Windows 系统报告或“状态待确认”，寿命字段仍按独立规则判断。
+
+规则文件位于 `StorageGuardianPet.Core/DeviceRules/device-rules.json`，每条规则记录唯一编号、匹配范围、单位、可信等级及参考来源。正式解析使用随版本内嵌的规则，便携目录副本供审计查看；规则库采取小步验证扩充，不承诺对未知固件进行猜测。
 
 ## 隐私与数据安全
 

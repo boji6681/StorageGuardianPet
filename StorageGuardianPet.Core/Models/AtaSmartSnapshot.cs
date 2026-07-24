@@ -18,4 +18,10 @@ public sealed record AtaSmartSnapshot(
     long? HostReadsRawUnits,
     long? HostWritesRawUnits,
     DiskHealthState HealthState,
-    string? HealthDetail);
+    string? HealthDetail,
+    long? HostCounterUnitBytes = null,
+    string? MatchedRuleId = null,
+    DiskEvidenceConfidence InterpretationConfidence = DiskEvidenceConfidence.Unverified,
+    string? InterpretationSource = null,
+    string? InterpretationReferenceUrl = null,
+    bool HasUnverifiedVendorCounters = false);

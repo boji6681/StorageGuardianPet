@@ -33,4 +33,7 @@ public sealed record PhysicalDiskHealthSnapshot(
     string? CurrentTransferMode = null,
     string? MaximumTransferMode = null,
     string? InterfaceDescription = null,
-    string? HealthDetail = null);
+    string? HealthDetail = null,
+    IReadOnlyList<DiskFieldEvidence>? Evidence = null,
+    string? MatchedRuleId = null,
+    string? RulePackVersion = null);

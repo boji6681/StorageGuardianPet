@@ -35,7 +35,9 @@ public static class NvmeHealthLogParser
         snapshot = new NvmeHealthLogSnapshot(
             log[0],
             temperature,
-            Math.Min(log[5], (byte)100),
+            // NVMe 标准允许 Percentage Used 超过 100，255 表示大于 254。
+            // 保留设备原值，界面只在计算“剩余寿命”时下限截为 0。
+            log[5],
             ReadCounter(log.Slice(32, 16)),
             ReadCounter(log.Slice(48, 16)),
             ReadCounter(log.Slice(112, 16)),

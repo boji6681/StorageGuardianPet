@@ -10,10 +10,10 @@
     <RootNamespace>StorageGuardianPet</RootNamespace>
     <AssemblyName>硬盘桌面助手</AssemblyName>
     <Product>硬盘桌面助手</Product>
-    <Description>Storage Guardian Pet SATA/USB SMART 与健康显示修正版</Description>
+    <Description>Storage Guardian Pet 协议优先与设备证据规则版</Description>
     <Company>boji6681</Company>
-    <Version>0.9.6</Version>
-    <FileVersion>0.9.6.0</FileVersion>
+    <Version>0.9.7</Version>
+    <FileVersion>0.9.7.0</FileVersion>
     <ApplicationIcon>Resources\StorageGuardianPet.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>

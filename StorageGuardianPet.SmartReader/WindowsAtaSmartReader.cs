@@ -17,6 +17,8 @@ namespace StorageGuardianPet.SmartReader;
 /// </summary>
 internal static class WindowsAtaSmartReader
 {
+    private static readonly Lazy<DeviceRulePack> RulePack =
+        new(DeviceRulePackLoader.LoadDefault, isThreadSafe: true);
     private const uint GenericRead = 0x80000000;
     private const uint GenericWrite = 0x40000000;
     private const uint IoctlAtaPassThrough = 0x0004D02C;
@@ -74,15 +76,21 @@ internal static class WindowsAtaSmartReader
                 preferSat);
             if (smartBytes is not null)
             {
+                var ruleMatch = AtaSmartRuleMatcher.Match(
+                    RulePack.Value,
+                    identity.Model,
+                    identity.FirmwareVersion,
+                    AtaSmartDataParser.ReadAttributeIds(smartBytes));
                 AtaSmartDataParser.TryParse(
                     smartBytes,
                     thresholdBytes ?? Array.Empty<byte>(),
                     identity.IsSolidState ?? isSolidStateHint,
+                    ruleMatch,
                     out smart);
             }
         }
 
-        return new WindowsAtaDeviceSnapshot(identity, smart, preferSat);
+        return new WindowsAtaDeviceSnapshot(identity, smart, preferSat, RulePack.Value.PackVersion);
     }
 
     private static byte[]? TryReadSector(
@@ -296,4 +304,5 @@ internal static class WindowsAtaSmartReader
 internal sealed record WindowsAtaDeviceSnapshot(
     AtaIdentitySnapshot Identity,
     AtaSmartSnapshot? Smart,
-    bool UsedSatTransport);
+    bool UsedSatTransport,
+    string RulePackVersion);
