@@ -38,6 +38,8 @@ internal static class Program
         Run("无效位置回退", TestInvalidPositionFallback, failures);
         Run("位置保存与读取", TestPositionPersistence, failures);
         Run("损坏配置恢复", TestCorruptPositionRecovery, failures);
+        Run("桌宠磁盘活动阈值", TestPetDiskActivityDetection, failures);
+        Run("桌宠局部互动区域", TestPetInteractionRegions, failures);
         Run("系统预览快照", TestSystemPreview, failures);
         Run("历史筛选保留全部已识别盘符", TestHistoryVolumeFilter, failures);
         Run("容量刷新保持盘符按钮稳定", TestStableVolumeSelectors, failures);
@@ -75,7 +77,7 @@ internal static class Program
         Console.WriteLine();
         if (failures.Count == 0)
         {
-            Console.WriteLine("全部 38 项自检通过。");
+            Console.WriteLine("全部 40 项自检通过。");
             return 0;
         }
 
@@ -92,7 +94,7 @@ internal static class Program
     {
         Assert(ProjectIdentity.OriginalAuthor == "boji6681", "原创作者标记不正确");
         Assert(ProjectIdentity.ProjectId == "SGP-2026-BOJI6681", "项目唯一编号不正确");
-        Assert(ProjectIdentity.Version == "0.9.8.1", "项目身份版本没有同步更新");
+        Assert(ProjectIdentity.Version == "0.10.0", "项目身份版本没有同步更新");
         Assert(
             ProjectIdentity.RepositoryUrl == "https://github.com/boji6681/StorageGuardianPet",
             "原始项目地址不正确");
@@ -402,6 +404,50 @@ internal static class Program
         Assert(
             DiskHealthDisplayFormatter.Format(DiskHealthState.Healthy, "HDD", 0) == "健康",
             "机械硬盘被错误显示 SSD 寿命百分比");
+    }
+
+    private static void TestPetDiskActivityDetection()
+    {
+        var detector = new PetDiskActivityDetector();
+        Assert(
+            detector.Update(true, "C:", 10_000, 10_000) == PetDiskActivity.Idle,
+            "第一个快照不应误报磁盘活动");
+        Assert(
+            detector.Update(true, "C:", 500_000, 100_000) == PetDiskActivity.Idle,
+            "低强度后台 I/O 没有被过滤");
+        Assert(
+            detector.Update(true, "C:", 2_000_000, 120_000) == PetDiskActivity.Reading,
+            "有效读取没有触发读取状态");
+        Assert(
+            detector.Update(true, "C:", 2_010_000, 700_000) == PetDiskActivity.Writing,
+            "有效写入没有触发写入状态");
+        Assert(
+            detector.Update(true, "D:", 9_000_000, 9_000_000) == PetDiskActivity.Idle,
+            "切换盘符时不应把累计量误认为新活动");
+    }
+
+    private static void TestPetInteractionRegions()
+    {
+        Assert(
+            PetInteractionRegionResolver.Resolve(20, 15, 100, 100) ==
+            PetInteractionRegion.Ears,
+            "耳朵热点识别错误");
+        Assert(
+            PetInteractionRegionResolver.Resolve(86, 56, 100, 100) ==
+            PetInteractionRegion.Tail,
+            "尾巴热点识别错误");
+        Assert(
+            PetInteractionRegionResolver.Resolve(52, 55, 100, 100) ==
+            PetInteractionRegion.Body,
+            "身体热点识别错误");
+        Assert(
+            PetInteractionRegionResolver.Resolve(48, 86, 100, 100) ==
+            PetInteractionRegion.Paws,
+            "爪子热点识别错误");
+        Assert(
+            PetInteractionRegionResolver.Resolve(-1, 20, 100, 100) ==
+            PetInteractionRegion.None,
+            "越界坐标没有安全降级");
     }
 
     private static void TestAtaRuleMatching()

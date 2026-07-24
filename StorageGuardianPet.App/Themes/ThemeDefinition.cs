@@ -35,6 +35,9 @@ public sealed record ThemeDefinition(
     public string PetResourceUri =>
         $"pack://application:,,,/Resources/Themes/{PetFileName}";
 
+    public string GetPetActionResourceUri(string actionName) =>
+        $"pack://application:,,,/Resources/Themes/Actions/{Id}/pet-{Id}-{actionName}.png";
+
     public System.Windows.Media.Brush PreviewPrimaryBrush => CreatePreviewBrush(PrimaryColor);
 
     public System.Windows.Media.Brush PreviewPanelBrush => CreatePreviewBrush(PanelColor);

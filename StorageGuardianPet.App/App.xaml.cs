@@ -568,7 +568,7 @@ public partial class App : System.Windows.Application
             var logPath = Path.Combine(logDirectory, "startup-error.log");
             File.AppendAllText(
                 logPath,
-                $"[{BeijingTime.Now:O}] Version 0.9.8.1{Environment.NewLine}" +
+                $"[{BeijingTime.Now:O}] Version 0.10.0{Environment.NewLine}" +
                 exception + Environment.NewLine + Environment.NewLine);
         }
         catch

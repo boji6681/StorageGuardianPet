@@ -21,6 +21,7 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
 {
     private readonly SystemPreviewService _systemPreviewService;
     private readonly MonitorPipeClient _monitorClient;
+    private readonly PetDiskActivityDetector _petActivityDetector = new();
     private readonly DispatcherTimer _clockTimer;
     private readonly CancellationTokenSource _stopping = new();
     private int _tickCount;
@@ -42,10 +43,7 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
     private bool _isWriteWarning;
     private bool _isAutoStartEnabled;
     private string? _monitorIntegrationStatus;
-    private string? _petActivityText;
-    private string? _activityVolumeId;
-    private long _lastActivityReadBytes = -1;
-    private long _lastActivityWriteBytes = -1;
+    private string _petActivityText = "空闲";
 
     public PetViewModel(
         SystemPreviewService systemPreviewService,
@@ -478,16 +476,14 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
     public string WriteWarningText =>
         $"今日总写入异常：{ByteSizeFormatter.Format(StorageWarningEvaluator.GetDailyWriteBytes(_monitorSnapshot))}";
 
-    public string PetActivityText => _petActivityText ?? string.Empty;
+    public string PetActivityText => _petActivityText;
 
     public Visibility PetActivityVisibility =>
-        string.IsNullOrWhiteSpace(_petActivityText) || _isWriteWarning
-            ? Visibility.Collapsed
-            : Visibility.Visible;
+        _isWriteWarning ? Visibility.Collapsed : Visibility.Visible;
 
     public string PetToolTipText => _isWriteWarning
         ? WriteWarningText + " · 悬停查看详情"
-        : string.IsNullOrWhiteSpace(_petActivityText)
+        : string.Equals(_petActivityText, "空闲", StringComparison.Ordinal)
             ? "拖动改变位置 · 悬停查看状态 · 右键切换主题"
             : _petActivityText + " · 悬停查看当前硬盘详情";
 
@@ -766,34 +762,20 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
 
     private void UpdatePetActivity(VolumeIoSnapshot? volume)
     {
-        if (!_monitorSnapshot.IsMonitoring || volume is null)
+        var activity = _petActivityDetector.Update(
+            _monitorSnapshot.IsMonitoring,
+            volume?.VolumeId,
+            volume?.ReadBytes ?? 0,
+            volume?.WriteBytes ?? 0);
+        SetPetActivity(activity switch
         {
-            _activityVolumeId = null;
-            _lastActivityReadBytes = -1;
-            _lastActivityWriteBytes = -1;
-            SetPetActivity(null);
-            return;
-        }
-
-        if (!string.Equals(_activityVolumeId, volume.VolumeId, StringComparison.OrdinalIgnoreCase) ||
-            _lastActivityReadBytes < 0 ||
-            _lastActivityWriteBytes < 0)
-        {
-            _activityVolumeId = volume.VolumeId;
-            _lastActivityReadBytes = volume.ReadBytes;
-            _lastActivityWriteBytes = volume.WriteBytes;
-            SetPetActivity(null);
-            return;
-        }
-
-        var readDelta = Math.Max(0, volume.ReadBytes - _lastActivityReadBytes);
-        var writeDelta = Math.Max(0, volume.WriteBytes - _lastActivityWriteBytes);
-        _lastActivityReadBytes = volume.ReadBytes;
-        _lastActivityWriteBytes = volume.WriteBytes;
-        SetPetActivity(writeDelta > 0 ? "写入中" : readDelta > 0 ? "读取中" : null);
+            PetDiskActivity.Reading => "读取中",
+            PetDiskActivity.Writing => "写入中",
+            _ => "空闲"
+        });
     }
 
-    private void SetPetActivity(string? activityText)
+    private void SetPetActivity(string activityText)
     {
         if (string.Equals(_petActivityText, activityText, StringComparison.Ordinal))
         {

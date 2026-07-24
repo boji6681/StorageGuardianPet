@@ -9,8 +9,8 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="硬盘桌面助手"
-        Width="104"
-        Height="104"
+        Width="132"
+        Height="154"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
@@ -183,80 +183,87 @@
         </Style>
     </Window.Resources>
 
-    <Window.Triggers>
-        <EventTrigger RoutedEvent="Window.Loaded">
-            <BeginStoryboard>
-                <Storyboard>
-                    <DoubleAnimation Storyboard.TargetName="PetFloatTransform"
-                                     Storyboard.TargetProperty="Y"
-                                     From="0" To="-3"
-                                     Duration="0:0:1.6"
-                                     AutoReverse="True"
-                                     RepeatBehavior="Forever"
-                                     EasingFunction="{StaticResource SmoothEase}" />
-                    <DoubleAnimation Storyboard.TargetName="ActivityDot"
-                                     Storyboard.TargetProperty="Opacity"
-                                     From="0.45" To="1"
-                                     Duration="0:0:0.65"
-                                     AutoReverse="True"
-                                     RepeatBehavior="Forever" />
-                </Storyboard>
-            </BeginStoryboard>
-        </EventTrigger>
-    </Window.Triggers>
-
     <Grid x:Name="PetRoot"
-          Width="100"
-          Height="100"
+          Width="128"
+          Height="150"
           HorizontalAlignment="Center"
           VerticalAlignment="Center"
           Cursor="Hand"
           ToolTip="{Binding PetToolTipText}"
           MouseEnter="PetRoot_MouseEnter"
           MouseLeave="PetRoot_MouseLeave"
-          MouseLeftButtonDown="PetRoot_MouseLeftButtonDown">
+          PreviewMouseLeftButtonDown="PetRoot_MouseLeftButtonDown"
+          PreviewMouseMove="PetRoot_MouseMove"
+          PreviewMouseLeftButtonUp="PetRoot_MouseLeftButtonUp"
+          LostMouseCapture="PetRoot_LostMouseCapture">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="126" />
+            <RowDefinition Height="24" />
+        </Grid.RowDefinitions>
 
-        <Grid x:Name="PetVisual" Width="96" Height="96" RenderTransformOrigin="0.5,0.55">
+        <Grid x:Name="PetHoverVisual"
+              Width="126" Height="126"
+              HorizontalAlignment="Center"
+              VerticalAlignment="Center"
+              RenderTransformOrigin="0.5,0.58">
             <Grid.RenderTransform>
                 <TransformGroup>
-                    <ScaleTransform x:Name="PetScaleTransform" ScaleX="1" ScaleY="1" />
-                    <RotateTransform x:Name="PetRotateTransform" Angle="0" />
-                    <TranslateTransform x:Name="PetFloatTransform" />
+                    <ScaleTransform x:Name="PetHoverScaleTransform" ScaleX="1" ScaleY="1" />
+                    <RotateTransform x:Name="PetHoverRotateTransform" Angle="0" />
                 </TransformGroup>
             </Grid.RenderTransform>
-            <Ellipse Width="82" Height="82"
-                     Fill="{DynamicResource ThemePrimarySoftBrush}"
-                     Opacity="0.65"
-                     Effect="{StaticResource PetShadow}" />
-            <Image x:Name="PetImage"
-                   Width="94" Height="94"
-                   Stretch="Uniform"
-                   RenderOptions.BitmapScalingMode="HighQuality" />
-            <Border HorizontalAlignment="Left"
-                    VerticalAlignment="Bottom"
-                    Margin="1,0,0,3"
-                    Padding="6,3"
-                    CornerRadius="8"
-                    Visibility="{Binding PetActivityVisibility}">
-                <Border.Style>
-                    <Style TargetType="Border">
-                        <Setter Property="Background" Value="{DynamicResource ThemeReadBrush}" />
-                        <Style.Triggers>
-                            <DataTrigger Binding="{Binding PetActivityText}" Value="写入中">
-                                <Setter Property="Background" Value="{DynamicResource ThemeWriteBrush}" />
-                            </DataTrigger>
-                        </Style.Triggers>
-                    </Style>
-                </Border.Style>
-                <StackPanel Orientation="Horizontal">
-                    <Ellipse x:Name="ActivityDot" Width="5" Height="5" Fill="White" Margin="0,0,4,0" />
-                    <TextBlock Text="{Binding PetActivityText}" Foreground="White" FontSize="9" FontWeight="Bold" />
-                </StackPanel>
-            </Border>
+
+            <Grid x:Name="PetVisual"
+                  Width="124" Height="124"
+                  RenderTransformOrigin="0.5,0.60">
+                <Grid.CacheMode>
+                    <BitmapCache EnableClearType="False" RenderAtScale="1" />
+                </Grid.CacheMode>
+                <Grid.RenderTransform>
+                    <TransformGroup>
+                        <ScaleTransform x:Name="PetStateScaleTransform" ScaleX="1" ScaleY="1" />
+                        <RotateTransform x:Name="PetStateRotateTransform" Angle="0" />
+                        <TranslateTransform x:Name="PetStateTranslateTransform" />
+                    </TransformGroup>
+                </Grid.RenderTransform>
+                <Ellipse x:Name="PetHalo"
+                         Width="108" Height="108"
+                         Fill="{DynamicResource ThemePrimarySoftBrush}"
+                         Opacity="0.58"
+                         Effect="{StaticResource PetShadow}" />
+                <Image x:Name="PetImage"
+                       Width="124" Height="124"
+                       Stretch="Uniform"
+                       RenderOptions.BitmapScalingMode="HighQuality" />
+            </Grid>
         </Grid>
 
-        <Border HorizontalAlignment="Right"
+        <Border x:Name="PetStateBadge"
+                Grid.Row="1"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                MinWidth="60"
+                Padding="8,3"
+                CornerRadius="9"
+                Background="{DynamicResource ThemeMutedTextBrush}"
+                IsHitTestVisible="False">
+            <StackPanel Orientation="Horizontal">
+                <Ellipse x:Name="ActivityDot"
+                         Width="5" Height="5"
+                         Fill="White"
+                         Margin="0,0,5,0" />
+                <TextBlock x:Name="PetStateText"
+                           Text="空闲"
+                           Foreground="White"
+                           FontSize="9.5"
+                           FontWeight="Bold" />
+            </StackPanel>
+        </Border>
+
+        <Border Grid.Row="0"
+                HorizontalAlignment="Right"
                 VerticalAlignment="Top"
+                Margin="0,4,3,0"
                 Width="27"
                 Height="27"
                 CornerRadius="14"
