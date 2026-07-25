@@ -10,10 +10,10 @@
     <RootNamespace>StorageGuardianPet</RootNamespace>
     <AssemblyName>硬盘桌面助手</AssemblyName>
     <Product>硬盘桌面助手</Product>
-    <Description>Storage Guardian Pet 逻辑与物理 I/O 分离版</Description>
+    <Description>Storage Guardian Pet 采集可信度增强版</Description>
     <Company>boji6681</Company>
-    <Version>0.11.0</Version>
-    <FileVersion>0.11.0</FileVersion>
+    <Version>0.12.0</Version>
+    <FileVersion>0.12.0</FileVersion>
     <ApplicationIcon>Resources\StorageGuardianPet.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>

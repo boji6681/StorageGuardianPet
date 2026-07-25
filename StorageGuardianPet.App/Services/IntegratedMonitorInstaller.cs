@@ -23,7 +23,7 @@ public sealed class IntegratedMonitorInstaller
     public const string InstallArgument = "--install-monitor-service";
     private const string ServiceName = "StorageGuardianPetMonitor";
     private const string EmbeddedResourceName = "StorageGuardianPet.Embedded.MonitorService";
-    private const string ExpectedVersion = "0.11.0";
+    private const string ExpectedVersion = "0.12.0";
 
     public static string InstalledServicePath => CurrentLayout.MonitorServicePath;
 
@@ -157,7 +157,7 @@ public sealed class IntegratedMonitorInstaller
             ]);
             RunScOptional([
                 "description", ServiceName,
-                "按逻辑卷采集应用读写量，并提供给硬盘桌面助手。"
+                "采集应用逻辑 I/O、磁盘层 I/O，并使用独立性能计数器进行可信度校验。"
             ]);
             RunScOptional([
                 "failure", ServiceName,
@@ -166,7 +166,7 @@ public sealed class IntegratedMonitorInstaller
             ]);
             RunScRequired(["start", ServiceName]);
             WriteInstallLog(
-                $"内嵌监控组件 0.11.0 已安装并启动。旧数据迁移 {migration.MigratedFileCount} 个文件。" +
+                $"内嵌监控组件 0.12.0 已安装并启动。旧数据迁移 {migration.MigratedFileCount} 个文件。" +
                 (migration.Warnings.Count == 0
                     ? string.Empty
                     : Environment.NewLine + string.Join(Environment.NewLine, migration.Warnings)));

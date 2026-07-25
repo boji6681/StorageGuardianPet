@@ -4,6 +4,7 @@
 // Original repository: https://github.com/boji6681/StorageGuardianPet
 // Project identity: SGP-2026-BOJI6681
 
+using System.Management;
 using StorageGuardianPet.Core.Models;
 using StorageGuardianPet.Core.Services;
 using StorageGuardianPet.Database;
@@ -17,6 +18,8 @@ internal sealed class MonitorRuntime : IAsyncDisposable
     private readonly PhysicalDiskIoAggregator _physicalAggregator = new();
     private readonly SqliteStatisticsRepository _repository;
     private readonly WindowsSmartReader _smartReader = new();
+    private readonly PhysicalDiskPerformanceCounterReader _performanceCounterReader = new();
+    private readonly PhysicalIoCrossValidator _physicalIoCrossValidator = new();
     private readonly CancellationTokenSource _stopping = new();
     private readonly object _statusLock = new();
     private readonly object _diskHealthLock = new();
@@ -25,6 +28,9 @@ internal sealed class MonitorRuntime : IAsyncDisposable
     private EtwDiskMonitor? _diskMonitor;
     private Task? _persistenceTask;
     private Task? _smartTask;
+    private readonly object _ioValidationLock = new();
+    private IoCrossValidationSnapshot _ioValidation =
+        IoCrossValidationSnapshot.WarmingUp("正在建立独立性能计数器基线");
     private IReadOnlyList<PhysicalDiskHealthSnapshot> _diskHealth =
         Array.Empty<PhysicalDiskHealthSnapshot>();
     private IReadOnlyDictionary<string, VolumeCumulativeTotals> _previousTotals =
@@ -33,6 +39,7 @@ internal sealed class MonitorRuntime : IAsyncDisposable
     private DateOnly _runtimeSampleDate;
     private DateTimeOffset? _lastRuntimeSampleAt;
     private int _lastLoggedSmartDiskCount = -1;
+    private bool _ioValidationUnavailableLogged;
     private bool _databaseAvailable;
     private bool _isMonitoring;
     private string _statusCode = "starting";
@@ -101,6 +108,7 @@ internal sealed class MonitorRuntime : IAsyncDisposable
             _diskMonitor = new EtwDiskMonitor(_aggregator, _physicalAggregator);
             _diskMonitor.Faulted += OnMonitorFaulted;
             _diskMonitor.Start();
+            TryUpdateIoValidation();
             TryRefreshDiskHealth();
             SetStatus(
                 true,
@@ -196,7 +204,8 @@ internal sealed class MonitorRuntime : IAsyncDisposable
 
         return EnrichSnapshot(dailySnapshot with
         {
-            PhysicalDisks = _physicalAggregator.CreateSnapshots()
+            PhysicalDisks = _physicalAggregator.CreateSnapshots(),
+            IoHealth = CreateIoHealthSnapshot()
         });
     }
 
@@ -319,6 +328,7 @@ internal sealed class MonitorRuntime : IAsyncDisposable
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
         while (await timer.WaitForNextTickAsync(cancellationToken))
         {
+            TryUpdateIoValidation();
             TrySaveSnapshot();
         }
     }
@@ -348,7 +358,8 @@ internal sealed class MonitorRuntime : IAsyncDisposable
             _repository.SaveSnapshot(
                 EnrichSnapshot(persistenceSnapshot with
                 {
-                    PhysicalDisks = _physicalAggregator.CreateSnapshots()
+                    PhysicalDisks = _physicalAggregator.CreateSnapshots(),
+                    IoHealth = CreateIoHealthSnapshot()
                 }),
                 _aggregator.CreateHourlySnapshots(),
                 _physicalAggregator.CreateHourlySnapshots());
@@ -388,6 +399,55 @@ internal sealed class MonitorRuntime : IAsyncDisposable
     {
         SetStatus(false, "monitor_error", "后台采集意外停止，请查看监控服务日志");
         ServiceLogger.Write("ETW 采集线程意外停止。", exception);
+    }
+
+    private IoMonitorHealthSnapshot? CreateIoHealthSnapshot()
+    {
+        var monitor = _diskMonitor;
+        if (monitor is null)
+        {
+            return null;
+        }
+
+        IoCrossValidationSnapshot validation;
+        lock (_ioValidationLock)
+        {
+            validation = _ioValidation;
+        }
+
+        return monitor.CreateHealthSnapshot(validation);
+    }
+
+    private void TryUpdateIoValidation()
+    {
+        try
+        {
+            var result = _physicalIoCrossValidator.Update(
+                BeijingTime.Now,
+                _physicalAggregator.CreateSnapshots(),
+                _performanceCounterReader.Read());
+            lock (_ioValidationLock)
+            {
+                _ioValidation = result;
+            }
+
+            _ioValidationUnavailableLogged = false;
+        }
+        catch (Exception exception) when (
+            exception is ManagementException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            lock (_ioValidationLock)
+            {
+                _ioValidation = IoCrossValidationSnapshot.Unavailable(
+                    "Windows PhysicalDisk 性能计数器读取失败，ETW 正式统计仍继续运行");
+            }
+
+            if (!_ioValidationUnavailableLogged)
+            {
+                ServiceLogger.Write("物理磁盘交叉校验暂不可用；后续将继续自动重试。", exception);
+                _ioValidationUnavailableLogged = true;
+            }
+        }
     }
 
     private MonitorSnapshot EnrichSnapshot(MonitorSnapshot snapshot)

@@ -419,7 +419,7 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
         var path = Path.Combine(layout.DiagnosticLogDirectory, fileName);
         File.WriteAllText(
             path,
-            DiskDiagnosticDocumentBuilder.CreateJson(disk, volume.VolumeId),
+            DiskDiagnosticDocumentBuilder.CreateJson(disk, volume.VolumeId, _monitorSnapshot.IoHealth),
             new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         return path;
     }
@@ -488,7 +488,52 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
 
     public string PhysicalIoToolTipText =>
         "来自 Windows 内核 DiskIO 事件，表示到达物理磁盘驱动栈的实际 I/O；" +
-        "它不等同于 SSD 内部 NAND 写入量，也不会按应用强行归属。";
+        "它不等同于 SSD 内部 NAND 写入量，也不会按应用强行归属。" +
+        Environment.NewLine + IoReliabilityToolTipText;
+
+    public string IoReliabilityText
+    {
+        get
+        {
+            var health = _monitorSnapshot.IoHealth;
+            if (!_monitorSnapshot.IsMonitoring || health is null)
+            {
+                return "采集校验：等待监控服务";
+            }
+
+            if (health.EtwEventsLost > 0)
+            {
+                return $"采集校验：ETW 丢失 {health.EtwEventsLost:N0} 个事件";
+            }
+
+            return health.CrossValidationStatus switch
+            {
+                "consistent" => "采集校验：正常",
+                "idle" => "采集校验：等待磁盘活动",
+                "warming_up" => "采集校验：预热中",
+                "review" => "采集校验：持续观察",
+                "mismatch" => "采集校验：发现较大偏差",
+                _ => "采集校验：独立计数器不可用"
+            };
+        }
+    }
+
+    public string IoReliabilityToolTipText
+    {
+        get
+        {
+            var health = _monitorSnapshot.IoHealth;
+            if (health is null)
+            {
+                return "尚未收到采集健康信息。";
+            }
+
+            return $"{health.CrossValidationMessage}；" +
+                   $"ETW 逻辑事件 {health.LogicalReadEvents + health.LogicalWriteEvents:N0} 个，" +
+                   $"物理事件 {health.PhysicalReadEvents + health.PhysicalWriteEvents:N0} 个，" +
+                   $"丢失 {health.EtwEventsLost:N0} 个。";
+        }
+    }
 
     public Visibility CacheReadHintVisibility =>
         TryGetCacheReadEstimate(out _) ? Visibility.Visible : Visibility.Collapsed;
@@ -797,6 +842,8 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(TodayPhysicalReadText));
         OnPropertyChanged(nameof(TodayPhysicalWriteText));
         OnPropertyChanged(nameof(PhysicalIoToolTipText));
+        OnPropertyChanged(nameof(IoReliabilityText));
+        OnPropertyChanged(nameof(IoReliabilityToolTipText));
         OnPropertyChanged(nameof(CacheReadHintVisibility));
         OnPropertyChanged(nameof(CacheReadHintText));
         NotifySelectedDiskProperties();

@@ -13,24 +13,60 @@ namespace StorageGuardianPet.MonitorService;
 
 internal sealed class ProcessMetadataResolver
 {
-    private readonly ConcurrentDictionary<int, ProcessDescriptor> _cache = new();
+    private static readonly TimeSpan IncompleteEntryRetryInterval = TimeSpan.FromSeconds(2);
+    private readonly ConcurrentDictionary<int, ProcessCacheEntry> _cache = new();
 
     public void OnProcessStart(ProcessTraceData data)
     {
         var descriptor = ResolveFromEvent(data);
-        // 进程启动事件到达得很早，此时 MainModule 可能尚不可读。
-        // 不缓存不完整结果，让第一条 I/O 到达时再尝试解析完整路径和产品名。
-        if (!string.IsNullOrWhiteSpace(descriptor.ExecutablePath))
-        {
-            _cache[data.ProcessID] = descriptor;
-        }
+        // 无论路径是否完整都覆盖旧 PID，避免结束事件丢失后 PID 被复用时沿用旧应用身份。
+        _cache[data.ProcessID] = new ProcessCacheEntry(
+            descriptor,
+            data.UniqueProcessKey,
+            DateTimeOffset.UtcNow,
+            !string.IsNullOrWhiteSpace(descriptor.ExecutablePath));
     }
 
-    public void OnProcessStop(ProcessTraceData data) => _cache.TryRemove(data.ProcessID, out _);
+    public void OnProcessStop(ProcessTraceData data)
+    {
+        if (!_cache.TryGetValue(data.ProcessID, out var existing))
+        {
+            return;
+        }
+
+        // 带 UniqueProcessKey 的事件只移除同一代进程，避免迟到的退出事件误删复用 PID 的新进程。
+        if (existing.UniqueProcessKey != 0 &&
+            data.UniqueProcessKey != 0 &&
+            existing.UniqueProcessKey != data.UniqueProcessKey)
+        {
+            return;
+        }
+
+        ((ICollection<KeyValuePair<int, ProcessCacheEntry>>)_cache).Remove(
+            new KeyValuePair<int, ProcessCacheEntry>(data.ProcessID, existing));
+    }
 
     public ProcessDescriptor Resolve(int processId, string? eventProcessName)
     {
-        return _cache.GetOrAdd(processId, _ => ResolveLiveProcess(processId, eventProcessName));
+        if (_cache.TryGetValue(processId, out var cached) &&
+            (cached.IsComplete || DateTimeOffset.UtcNow - cached.ResolvedAt < IncompleteEntryRetryInterval))
+        {
+            return cached.Descriptor;
+        }
+
+        var descriptor = ResolveLiveProcess(processId, eventProcessName);
+        var replacement = new ProcessCacheEntry(
+            descriptor,
+            cached?.UniqueProcessKey ?? 0,
+            DateTimeOffset.UtcNow,
+            !string.IsNullOrWhiteSpace(descriptor.ExecutablePath));
+        _cache.AddOrUpdate(
+            processId,
+            replacement,
+            (_, existing) => existing.IsComplete ? existing : replacement);
+        return _cache.TryGetValue(processId, out var resolved)
+            ? resolved.Descriptor
+            : descriptor;
     }
 
     private static ProcessDescriptor ResolveFromEvent(ProcessTraceData data)
@@ -125,4 +161,10 @@ internal sealed class ProcessMetadataResolver
             : name.Trim();
         return Path.HasExtension(safeName) ? safeName : safeName + ".exe";
     }
+
+    private sealed record ProcessCacheEntry(
+        ProcessDescriptor Descriptor,
+        ulong UniqueProcessKey,
+        DateTimeOffset ResolvedAt,
+        bool IsComplete);
 }

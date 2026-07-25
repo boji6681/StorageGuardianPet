@@ -343,6 +343,7 @@
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
                             <TextBlock Text="电脑名称" Foreground="{DynamicResource ThemeMutedTextBrush}" />
                             <TextBlock Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding MachineName}"
@@ -393,6 +394,7 @@
                             Padding="13" Margin="0,0,0,12">
                         <Grid>
                             <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
@@ -491,6 +493,17 @@
                                 </StackPanel>
                             </Grid>
                             <Border Grid.Row="7"
+                                    Margin="0,7,0,0"
+                                    CornerRadius="7"
+                                    Padding="7,4"
+                                    Background="{DynamicResource ThemeSurfaceAltBrush}"
+                                    ToolTip="{Binding IoReliabilityToolTipText}">
+                                <TextBlock Text="{Binding IoReliabilityText}"
+                                           Foreground="{DynamicResource ThemeSecondaryTextBrush}"
+                                           FontSize="9.5"
+                                           TextAlignment="Center" />
+                            </Border>
+                            <Border Grid.Row="8"
                                     Margin="0,7,0,0"
                                     CornerRadius="7"
                                     Padding="7,4"

@@ -2,7 +2,7 @@
 
 一个基于 C#、.NET 8 和 WPF 的 Windows 桌面宠物式存储监控助手。程序以透明桌宠和任务栏通知区域图标常驻，不显示传统主窗口。
 
-当前源码版本：**0.11.0**
+当前源码版本：**0.12.0**
 
 - 原始创意与产品设计：**[boji6681](https://github.com/boji6681)**
 - 项目唯一编号：`SGP-2026-BOJI6681`
@@ -21,6 +21,10 @@
 - 自动识别固定磁盘和 USB 存储卷，支持盘符稳定切换与热插拔刷新；
 - 按北京时间统计每日和每小时的应用逻辑读取/写入及应用 Top 5；
 - 同时采集 Windows 内核磁盘层实际读取/写入，并按物理磁盘编号保存每日和每小时历史；
+- ETW 实时会话使用有界 64 MB 缓冲区，并公开捕获事件数、未映射事件数和 ETW 丢失事件数；
+- 每 20 秒使用独立的 Windows PhysicalDisk 原始性能计数器交叉校验 ETW DiskIO 增量，校验结果只作为可信度证据，不污染正式统计；
+- 进程身份缓存使用 ETW UniqueProcessKey 区分 PID 代际，避免 PID 复用、迟到退出事件或短进程造成应用归属错误；
+- 主面板和物理 I/O 历史页显示采集校验状态，设备诊断 JSON 同时包含采集链路健康信息；
 - 主面板明确区分“逻辑读写”和“硬盘实际 I/O”，不再把 Node.js 等应用的缓存型逻辑读取解释成 SSD/HDD 介质读取；
 - 同一采样区间内逻辑读取远高于硬盘实际读取时，显示“缓存型高读取”估算提示；不会结束、限制或过滤用户的任何进程；
 - SQLite 历史数据库原位增加物理磁盘实际 I/O 表，旧版逻辑读写历史完整保留且不伪造升级前的物理数据；
@@ -96,7 +100,7 @@ dotnet restore .\StorageGuardianPet.SelfTests\StorageGuardianPet.SelfTests.cspro
 dotnet run --project .\StorageGuardianPet.SelfTests\StorageGuardianPet.SelfTests.csproj -c Release
 ```
 
-当前版本包含 42 项自检，覆盖项目原创身份、盘符切换、北京时间边界、NVMe/ATA 身份与 SMART 解析、型号/固件/属性三重规则匹配、厂商 GB 展示口径、脱敏设备诊断、未验证数据降级、字段来源、健康状态语义、厂商品牌识别、桌宠活动阈值、局部互动区域、应用逻辑 I/O、物理磁盘实际 I/O、同区间缓存估算、SQLite 升级与恢复、日报回退、便携目录和 SMTP 密码加密等逻辑。
+当前版本包含 45 项自检，覆盖项目原创身份、盘符切换、北京时间边界、NVMe/ATA 身份与 SMART 解析、型号/固件/属性三重规则匹配、厂商 GB 展示口径、脱敏设备诊断、未验证数据降级、字段来源、健康状态语义、厂商品牌识别、桌宠活动阈值、局部互动区域、应用逻辑 I/O、物理磁盘实际 I/O、ETW/PhysicalDisk 交叉校验、计数器重置、同区间缓存估算、SQLite 升级与恢复、日报回退、便携目录和 SMTP 密码加密等逻辑。
 
 ## 硬盘数据解释原则
 
@@ -107,6 +111,12 @@ dotnet run --project .\StorageGuardianPet.SelfTests\StorageGuardianPet.SelfTests
 5. 无法确认的字段显示“解释未验证”，设备没有返回的字段显示“设备未提供”，两者都不会伪造为 0。
 
 应用逻辑 I/O 来自 FileIO 事件，表示应用向 Windows 发出的文件读写请求，可能命中缓存；硬盘实际 I/O 来自 DiskIO 事件，表示到达 Windows 物理磁盘驱动栈的数据量。后者更接近 SSD/HDD 实际承受的系统 I/O，但仍不等同于 SSD 控制器内部的 NAND 写入量或写放大量。
+
+## 技术参考与交叉验证
+
+本项目的采集实现以 Microsoft Windows ETW、TraceEvent 和 Windows Performance Counter 公开接口为基础，并参考 [PerfView](https://github.com/microsoft/perfview)、[System Informer](https://github.com/winsiderss/systeminformer)、[windows_exporter](https://github.com/prometheus-community/windows_exporter) 与 [DiskSpd](https://github.com/microsoft/diskspd) 的指标语义和验证思路。硬盘健康字段的验证参考 [smartmontools](https://github.com/smartmontools/smartmontools)、[CrystalDiskInfo](https://github.com/hiyohiyo/CrystalDiskInfo) 与 [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor)。
+
+上述项目仅作为协议、指标语义和测试结果的交叉验证来源；本仓库没有复制 GPL 项目的源码或硬盘数据库，也不会把无法确认的厂商字段伪装成已验证数据。
 
 ATA 设备若没有返回 SMART 阈值表，不会仅凭“没有读到异常”就宣告健康；此时健康状态回退为明确标注的 Windows 系统报告或“状态待确认”，寿命字段仍按独立规则判断。
 

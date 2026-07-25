@@ -7,6 +7,7 @@
 using Microsoft.Diagnostics.Tracing.Parsers;
 using Microsoft.Diagnostics.Tracing.Parsers.Kernel;
 using Microsoft.Diagnostics.Tracing.Session;
+using StorageGuardianPet.Core.Models;
 using StorageGuardianPet.Core.Services;
 
 namespace StorageGuardianPet.MonitorService;
@@ -19,12 +20,19 @@ namespace StorageGuardianPet.MonitorService;
 internal sealed class EtwDiskMonitor : IDisposable
 {
     private const string SessionName = "StorageGuardianPet-Kernel-Disk-Monitor";
+    private const int SessionBufferMegabytes = 64;
     private readonly DailyIoAggregator _aggregator;
     private readonly PhysicalDiskIoAggregator _physicalAggregator;
     private readonly VolumePathResolver _volumeResolver = new();
     private readonly ProcessMetadataResolver _processResolver = new();
     private TraceEventSession? _session;
     private Task? _processingTask;
+    private readonly DateTimeOffset _startedAt = BeijingTime.Now;
+    private long _logicalReadEvents;
+    private long _logicalWriteEvents;
+    private long _unmappedLogicalEvents;
+    private long _physicalReadEvents;
+    private long _physicalWriteEvents;
 
     public EtwDiskMonitor(
         DailyIoAggregator aggregator,
@@ -45,7 +53,11 @@ internal sealed class EtwDiskMonitor : IDisposable
 
         var session = new TraceEventSession(SessionName)
         {
-            StopOnDispose = true
+            StopOnDispose = true,
+            // FileIO 在构建、浏览器和解压等场景中事件密度很高，使用有界的 64 MB
+            // 实时缓冲区降低突发负载丢事件概率，同时避免长期服务无限占用内存。
+            BufferSizeMB = SessionBufferMegabytes,
+            BufferQuantumKB = 64
         };
 
         try
@@ -115,6 +127,27 @@ internal sealed class EtwDiskMonitor : IDisposable
         _processingTask = null;
     }
 
+    public IoMonitorHealthSnapshot CreateHealthSnapshot(IoCrossValidationSnapshot validation)
+    {
+        var session = _session;
+        var eventsLost = session is null
+            ? 0
+            : Math.Max(session.EventsLost, session.Source.EventsLost);
+        return new IoMonitorHealthSnapshot(
+            _startedAt,
+            Interlocked.Read(ref _logicalReadEvents),
+            Interlocked.Read(ref _logicalWriteEvents),
+            Interlocked.Read(ref _unmappedLogicalEvents),
+            Interlocked.Read(ref _physicalReadEvents),
+            Interlocked.Read(ref _physicalWriteEvents),
+            Math.Max(0, eventsLost),
+            SessionBufferMegabytes,
+            validation.Status,
+            validation.Message,
+            validation.ValidatedAt,
+            validation.DiskComparisons);
+    }
+
     private void OnFileRead(FileIOReadWriteTraceData data) => Record(data, isRead: true);
 
     private void OnFileWrite(FileIOReadWriteTraceData data) => Record(data, isRead: false);
@@ -130,9 +163,19 @@ internal sealed class EtwDiskMonitor : IDisposable
             return;
         }
 
+        if (isRead)
+        {
+            Interlocked.Increment(ref _logicalReadEvents);
+        }
+        else
+        {
+            Interlocked.Increment(ref _logicalWriteEvents);
+        }
+
         var volumeId = _volumeResolver.ResolveVolumeId(data.FileName);
         if (volumeId is null)
         {
+            Interlocked.Increment(ref _unmappedLogicalEvents);
             return;
         }
 
@@ -150,6 +193,15 @@ internal sealed class EtwDiskMonitor : IDisposable
         if (data.DiskNumber < 0 || data.TransferSize <= 0)
         {
             return;
+        }
+
+        if (isRead)
+        {
+            Interlocked.Increment(ref _physicalReadEvents);
+        }
+        else
+        {
+            Interlocked.Increment(ref _physicalWriteEvents);
         }
 
         _physicalAggregator.Record(

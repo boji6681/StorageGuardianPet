@@ -20,6 +20,7 @@ public static class DiskDiagnosticDocumentBuilder
     public static string CreateJson(
         PhysicalDiskHealthSnapshot disk,
         string? volumeId,
+        IoMonitorHealthSnapshot? ioHealth = null,
         DateTimeOffset? generatedAt = null)
     {
         ArgumentNullException.ThrowIfNull(disk);
@@ -60,6 +61,7 @@ public static class DiskDiagnosticDocumentBuilder
             evidence = disk.Evidence ?? Array.Empty<DiskFieldEvidence>(),
             ataSmartAttributes = disk.RawSmartAttributes ??
                                  Array.Empty<AtaSmartAttributeSnapshot>(),
+            ioMonitoring = ioHealth,
             note = "SMART raw 值仅供规则验证；未匹配规则的厂商属性不得直接推断单位。"
         };
 

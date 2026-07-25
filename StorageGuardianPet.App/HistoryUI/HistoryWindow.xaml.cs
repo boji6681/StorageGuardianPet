@@ -48,16 +48,23 @@ public partial class HistoryWindow : Window
                 _monitorClient.GetDailyPhysicalDiskHistoryAsync(90, _stopping.Token);
             var hourlyPhysicalTask =
                 _monitorClient.GetHourlyPhysicalDiskHistoryAsync(90, _stopping.Token);
+            var snapshotTask = _monitorClient.GetSnapshotAsync(
+                TimeSpan.FromSeconds(3),
+                _stopping.Token);
             await Task.WhenAll(
                 dailyTask,
                 hourlyTask,
                 dailyPhysicalTask,
-                hourlyPhysicalTask);
+                hourlyPhysicalTask,
+                snapshotTask);
 
             PopulateDailyHistory(await dailyTask);
             _hourlyHistory = await hourlyTask;
             InitializeHourlyFilters();
-            PopulatePhysicalHistory(await dailyPhysicalTask, await hourlyPhysicalTask);
+            PopulatePhysicalHistory(
+                await dailyPhysicalTask,
+                await hourlyPhysicalTask,
+                (await snapshotTask).IoHealth);
         }
         catch (OperationCanceledException)
         {
@@ -100,7 +107,8 @@ public partial class HistoryWindow : Window
 
     private void PopulatePhysicalHistory(
         IReadOnlyList<DailyPhysicalDiskIoHistory> daily,
-        IReadOnlyList<HourlyPhysicalDiskIoHistory> hourly)
+        IReadOnlyList<HourlyPhysicalDiskIoHistory> hourly,
+        IoMonitorHealthSnapshot? health)
     {
         var dailyRows = daily
             .Select(item => new DailyPhysicalDiskIoRow(
@@ -125,9 +133,30 @@ public partial class HistoryWindow : Window
 
         DailyPhysicalGrid.ItemsSource = dailyRows;
         HourlyPhysicalGrid.ItemsSource = hourlyRows;
-        PhysicalStatusText.Text = dailyRows.Length == 0
+        var historyStatus = dailyRows.Length == 0
             ? "暂无物理硬盘实际 I/O；新版监控组件运行约 5 秒后开始保存"
             : $"最近 90 天：{dailyRows.Length} 条每日记录 · {hourlyRows.Length} 条每小时记录";
+        PhysicalStatusText.Text = health is null
+            ? historyStatus
+            : historyStatus + " · " + FormatCollectionHealth(health);
+    }
+
+    private static string FormatCollectionHealth(IoMonitorHealthSnapshot health)
+    {
+        if (health.EtwEventsLost > 0)
+        {
+            return $"ETW 已丢失 {health.EtwEventsLost:N0} 个事件";
+        }
+
+        return health.CrossValidationStatus switch
+        {
+            "consistent" => "独立计数器校验正常",
+            "idle" => "等待足够磁盘活动完成校验",
+            "warming_up" => "独立计数器校验预热中",
+            "review" => "独立计数器存在偏差，持续观察",
+            "mismatch" => "独立计数器偏差较大，请导出诊断",
+            _ => "独立计数器暂不可用"
+        };
     }
 
     private void InitializeHourlyFilters()

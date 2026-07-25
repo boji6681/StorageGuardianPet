@@ -61,6 +61,9 @@ internal static class Program
         Run("同应用多进程合并", TestApplicationAggregation, failures);
         Run("按事件时间拆分小时统计", TestHourlyAggregation, failures);
         Run("物理磁盘实际 I/O 按日按小时统计", TestPhysicalDiskIoAggregation, failures);
+        Run("ETW 与 PhysicalDisk 计数器一致性校验", TestPhysicalIoCrossValidation, failures);
+        Run("物理 I/O 较大偏差识别", TestPhysicalIoCrossValidationMismatch, failures);
+        Run("物理计数器重置后安全重建基线", TestPhysicalIoCounterReset, failures);
         Run("缓存型高读取使用同区间估算", TestCacheReadEstimation, failures);
         Run("跨日统计自动重置", TestDailyReset, failures);
         Run("读写量格式化", TestByteSizeFormatting, failures);
@@ -79,7 +82,7 @@ internal static class Program
         Console.WriteLine();
         if (failures.Count == 0)
         {
-            Console.WriteLine("全部 42 项自检通过。");
+            Console.WriteLine("全部 45 项自检通过。");
             return 0;
         }
 
@@ -96,7 +99,7 @@ internal static class Program
     {
         Assert(ProjectIdentity.OriginalAuthor == "boji6681", "原创作者标记不正确");
         Assert(ProjectIdentity.ProjectId == "SGP-2026-BOJI6681", "项目唯一编号不正确");
-        Assert(ProjectIdentity.Version == "0.11.0", "项目身份版本没有同步更新");
+        Assert(ProjectIdentity.Version == "0.12.0", "项目身份版本没有同步更新");
         Assert(
             ProjectIdentity.RepositoryUrl == "https://github.com/boji6681/StorageGuardianPet",
             "原始项目地址不正确");
@@ -607,17 +610,34 @@ internal static class Program
             [
                 new AtaSmartAttributeSnapshot(0xF2, 100, 100, 18_785, null)
             ]);
+        var generatedAt = new DateTimeOffset(2026, 7, 24, 8, 0, 0, TimeSpan.FromHours(8));
+        var ioHealth = new IoMonitorHealthSnapshot(
+            generatedAt.AddMinutes(-5),
+            LogicalReadEvents: 120,
+            LogicalWriteEvents: 80,
+            UnmappedLogicalEvents: 2,
+            PhysicalReadEvents: 50,
+            PhysicalWriteEvents: 35,
+            EtwEventsLost: 0,
+            SessionBufferMegabytes: 64,
+            CrossValidationStatus: "consistent",
+            CrossValidationMessage: "ETW 与独立 PhysicalDisk 计数器趋势一致",
+            LastValidatedAt: generatedAt,
+            DiskComparisons: []);
         var json = DiskDiagnosticDocumentBuilder.CreateJson(
             disk,
             "C:",
-            new DateTimeOffset(2026, 7, 24, 8, 0, 0, TimeSpan.FromHours(8)));
+            ioHealth,
+            generatedAt);
 
         Assert(!json.Contains("50026B7380634C6B", StringComparison.Ordinal),
             "诊断文档泄露完整序列号");
         Assert(json.Contains("****4C6B", StringComparison.Ordinal) &&
                json.Contains("18785", StringComparison.Ordinal) &&
-               json.Contains("ata.kingston.a400.s1z.phison.v1", StringComparison.Ordinal),
-            "诊断文档缺少脱敏身份、原始属性或规则编号");
+               json.Contains("ata.kingston.a400.s1z.phison.v1", StringComparison.Ordinal) &&
+               json.Contains("ioMonitoring", StringComparison.Ordinal) &&
+               json.Contains("consistent", StringComparison.Ordinal),
+            "诊断文档缺少脱敏身份、原始属性、规则编号或采集健康证据");
     }
 
     private static void TestStorageDeviceBrandResolution()
@@ -723,6 +743,70 @@ internal static class Program
             "物理磁盘 8 点读取量不正确");
         Assert(hourly.Single(item => item.DiskNumber == 1 && item.Hour == 9).WriteBytes == 20,
             "第二块物理磁盘的小时写入量不正确");
+    }
+
+    private static void TestPhysicalIoCrossValidation()
+    {
+        var today = BeijingTime.Today;
+        var now = BeijingTime.Now;
+        var validator = new PhysicalIoCrossValidator(
+            TimeSpan.FromSeconds(1),
+            minimumActivityBytes: 1);
+
+        var first = validator.Update(
+            now,
+            [new PhysicalDiskIoSnapshot(today, 0, 1_000, 500)],
+            [new PhysicalDiskCounterSample(0, 10_000, 20_000)]);
+        Assert(first.Status == "warming_up", "首次交叉校验没有进入预热状态");
+
+        var second = validator.Update(
+            now.AddSeconds(2),
+            [new PhysicalDiskIoSnapshot(today, 0, 6_000, 2_500)],
+            [new PhysicalDiskCounterSample(0, 15_000, 22_000)]);
+        Assert(second.Status == "consistent", "一致的两套物理 I/O 计数被错误标记为偏差");
+        Assert(second.DiskComparisons.Single().DifferenceRatio < 0.001,
+            "一致性校验的差异比例不正确");
+    }
+
+    private static void TestPhysicalIoCrossValidationMismatch()
+    {
+        var today = BeijingTime.Today;
+        var now = BeijingTime.Now;
+        var validator = new PhysicalIoCrossValidator(
+            TimeSpan.FromSeconds(1),
+            minimumActivityBytes: 1);
+        validator.Update(
+            now,
+            [new PhysicalDiskIoSnapshot(today, 0, 0, 0)],
+            [new PhysicalDiskCounterSample(0, 0, 0)]);
+        var result = validator.Update(
+            now.AddSeconds(2),
+            [new PhysicalDiskIoSnapshot(today, 0, 10_000, 0)],
+            [new PhysicalDiskCounterSample(0, 1_000, 0)]);
+
+        Assert(result.Status == "mismatch", "超过 50% 的物理 I/O 偏差没有被识别");
+        Assert(result.DiskComparisons.Single().DifferenceRatio > 0.89,
+            "较大偏差比例计算不正确");
+    }
+
+    private static void TestPhysicalIoCounterReset()
+    {
+        var today = BeijingTime.Today;
+        var now = BeijingTime.Now;
+        var validator = new PhysicalIoCrossValidator(
+            TimeSpan.FromSeconds(1),
+            minimumActivityBytes: 1);
+        validator.Update(
+            now,
+            [new PhysicalDiskIoSnapshot(today, 0, 5_000, 3_000)],
+            [new PhysicalDiskCounterSample(0, 9_000, 8_000)]);
+        var reset = validator.Update(
+            now.AddSeconds(2),
+            [new PhysicalDiskIoSnapshot(today, 0, 10, 20)],
+            [new PhysicalDiskCounterSample(0, 30, 40)]);
+
+        Assert(reset.Status == "warming_up", "计数器回退后没有安全重建基线");
+        Assert(reset.DiskComparisons.Count == 0, "计数器回退窗口被错误用于一致性判断");
     }
 
     private static void TestCacheReadEstimation()
