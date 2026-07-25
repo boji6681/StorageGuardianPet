@@ -12,21 +12,26 @@ using StorageGuardianPet.Core.Services;
 namespace StorageGuardianPet.MonitorService;
 
 /// <summary>
-/// 使用 Windows 内核 ETW 捕获文件读写发起事件，并关联卷路径和进程。
-/// 这里统计应用请求的逻辑 I/O，避免物理磁盘完成事件被错误归入 System。
+/// 使用 Windows 内核 ETW 同时捕获两种不同口径：
+/// FileIO 用于应用请求的逻辑 I/O；DiskIO 用于到达 Windows 磁盘层的实际 I/O。
+/// DiskIO 不归属到应用，避免缓存管理器完成事件被错误算到 System 或某个进程。
 /// </summary>
 internal sealed class EtwDiskMonitor : IDisposable
 {
     private const string SessionName = "StorageGuardianPet-Kernel-Disk-Monitor";
     private readonly DailyIoAggregator _aggregator;
+    private readonly PhysicalDiskIoAggregator _physicalAggregator;
     private readonly VolumePathResolver _volumeResolver = new();
     private readonly ProcessMetadataResolver _processResolver = new();
     private TraceEventSession? _session;
     private Task? _processingTask;
 
-    public EtwDiskMonitor(DailyIoAggregator aggregator)
+    public EtwDiskMonitor(
+        DailyIoAggregator aggregator,
+        PhysicalDiskIoAggregator physicalAggregator)
     {
         _aggregator = aggregator;
+        _physicalAggregator = physicalAggregator;
     }
 
     public event EventHandler<Exception>? Faulted;
@@ -46,6 +51,7 @@ internal sealed class EtwDiskMonitor : IDisposable
         try
         {
             session.EnableKernelProvider(
+                KernelTraceEventParser.Keywords.DiskIO |
                 KernelTraceEventParser.Keywords.DiskFileIO |
                 KernelTraceEventParser.Keywords.FileIO |
                 KernelTraceEventParser.Keywords.FileIOInit |
@@ -55,6 +61,8 @@ internal sealed class EtwDiskMonitor : IDisposable
             session.Source.Kernel.ProcessEndGroup += _processResolver.OnProcessStop;
             session.Source.Kernel.FileIORead += OnFileRead;
             session.Source.Kernel.FileIOWrite += OnFileWrite;
+            session.Source.Kernel.DiskIORead += OnDiskRead;
+            session.Source.Kernel.DiskIOWrite += OnDiskWrite;
 
             _session = session;
             _processingTask = Task.Run(() =>
@@ -91,6 +99,8 @@ internal sealed class EtwDiskMonitor : IDisposable
         session.Source.Kernel.ProcessEndGroup -= _processResolver.OnProcessStop;
         session.Source.Kernel.FileIORead -= OnFileRead;
         session.Source.Kernel.FileIOWrite -= OnFileWrite;
+        session.Source.Kernel.DiskIORead -= OnDiskRead;
+        session.Source.Kernel.DiskIOWrite -= OnDiskWrite;
         session.Dispose();
 
         try
@@ -108,6 +118,10 @@ internal sealed class EtwDiskMonitor : IDisposable
     private void OnFileRead(FileIOReadWriteTraceData data) => Record(data, isRead: true);
 
     private void OnFileWrite(FileIOReadWriteTraceData data) => Record(data, isRead: false);
+
+    private void OnDiskRead(DiskIOTraceData data) => RecordPhysical(data, isRead: true);
+
+    private void OnDiskWrite(DiskIOTraceData data) => RecordPhysical(data, isRead: false);
 
     private void Record(FileIOReadWriteTraceData data, bool isRead)
     {
@@ -128,6 +142,20 @@ internal sealed class EtwDiskMonitor : IDisposable
             process,
             isRead ? data.IoSize : 0,
             isRead ? 0 : data.IoSize,
+            new DateTimeOffset(data.TimeStamp));
+    }
+
+    private void RecordPhysical(DiskIOTraceData data, bool isRead)
+    {
+        if (data.DiskNumber < 0 || data.TransferSize <= 0)
+        {
+            return;
+        }
+
+        _physicalAggregator.Record(
+            data.DiskNumber,
+            isRead ? data.TransferSize : 0,
+            isRead ? 0 : data.TransferSize,
             new DateTimeOffset(data.TimeStamp));
     }
 }

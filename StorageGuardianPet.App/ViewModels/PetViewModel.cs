@@ -44,6 +44,8 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
     private bool _isAutoStartEnabled;
     private string? _monitorIntegrationStatus;
     private string _petActivityText = "空闲";
+    private IReadOnlyDictionary<int, double> _cacheReadEstimates =
+        new Dictionary<int, double>();
 
     public PetViewModel(
         SystemPreviewService systemPreviewService,
@@ -462,7 +464,47 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
         }
     }
 
-    public string RankingModeText => _showReadRanking ? "读取量 Top 5" : "写入量 Top 5";
+    public string TodayPhysicalReadText
+    {
+        get
+        {
+            var disk = FindSelectedPhysicalIo();
+            return _monitorSnapshot.IsMonitoring && disk is not null
+                ? ByteSizeFormatter.Format(disk.ReadBytes)
+                : "--";
+        }
+    }
+
+    public string TodayPhysicalWriteText
+    {
+        get
+        {
+            var disk = FindSelectedPhysicalIo();
+            return _monitorSnapshot.IsMonitoring && disk is not null
+                ? ByteSizeFormatter.Format(disk.WriteBytes)
+                : "--";
+        }
+    }
+
+    public string PhysicalIoToolTipText =>
+        "来自 Windows 内核 DiskIO 事件，表示到达物理磁盘驱动栈的实际 I/O；" +
+        "它不等同于 SSD 内部 NAND 写入量，也不会按应用强行归属。";
+
+    public Visibility CacheReadHintVisibility =>
+        TryGetCacheReadEstimate(out _) ? Visibility.Visible : Visibility.Collapsed;
+
+    public string CacheReadHintText
+    {
+        get
+        {
+            return TryGetCacheReadEstimate(out var ratio)
+                ? $"缓存型高读取：估算约 {ratio:P0} 未形成磁盘层读取"
+                : string.Empty;
+        }
+    }
+
+    public string RankingModeText =>
+        _showReadRanking ? "逻辑读取 Top 5" : "逻辑写入 Top 5";
 
     public bool IsAutoStartEnabled => _isAutoStartEnabled;
 
@@ -474,7 +516,8 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
         _isWriteWarning ? Visibility.Visible : Visibility.Collapsed;
 
     public string WriteWarningText =>
-        $"今日总写入异常：{ByteSizeFormatter.Format(StorageWarningEvaluator.GetDailyWriteBytes(_monitorSnapshot))}";
+        $"今日{(StorageWarningEvaluator.UsesPhysicalDiskIo(_monitorSnapshot) ? "硬盘实际" : "逻辑")}写入异常：" +
+        ByteSizeFormatter.Format(StorageWarningEvaluator.GetDailyWriteBytes(_monitorSnapshot));
 
     public string PetActivityText => _petActivityText;
 
@@ -496,7 +539,8 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
                 return EffectiveMonitorStatus;
             }
 
-            return $"正在等待 {SelectedVolumeSelectorLabel} 产生新的{(_showReadRanking ? "读取" : "写入")}活动";
+            return $"正在等待 {SelectedVolumeSelectorLabel} 产生新的" +
+                   $"{(_showReadRanking ? "逻辑读取" : "逻辑写入")}活动";
         }
     }
 
@@ -641,6 +685,7 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
             var snapshot = await _monitorClient.GetSnapshotAsync(
                 TimeSpan.FromMilliseconds(650),
                 _stopping.Token);
+            _cacheReadEstimates = BuildCacheReadEstimates(_monitorSnapshot, snapshot);
             _monitorSnapshot = snapshot;
             UpdateSelectedVolumeStatistics();
         }
@@ -749,6 +794,11 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(TodayWriteText));
         OnPropertyChanged(nameof(CumulativeReadText));
         OnPropertyChanged(nameof(CumulativeWriteText));
+        OnPropertyChanged(nameof(TodayPhysicalReadText));
+        OnPropertyChanged(nameof(TodayPhysicalWriteText));
+        OnPropertyChanged(nameof(PhysicalIoToolTipText));
+        OnPropertyChanged(nameof(CacheReadHintVisibility));
+        OnPropertyChanged(nameof(CacheReadHintText));
         NotifySelectedDiskProperties();
         OnPropertyChanged(nameof(RankingEmptyDescription));
         OnPropertyChanged(nameof(MonitorStatusText));
@@ -871,6 +921,86 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
             ? null
             : _monitorSnapshot.Volumes.FirstOrDefault(
                 item => string.Equals(item.VolumeId, selectedId, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private PhysicalDiskIoSnapshot? FindSelectedPhysicalIo()
+    {
+        var deviceId = FindSelectedIoVolume()?.PhysicalDisk?.DeviceId;
+        if (!int.TryParse(deviceId, out var diskNumber) || diskNumber < 0)
+        {
+            return null;
+        }
+
+        return _monitorSnapshot.PhysicalDisks?.FirstOrDefault(
+            item => item.DiskNumber == diskNumber);
+    }
+
+    private bool TryGetCacheReadEstimate(out double ratio)
+    {
+        ratio = 0;
+        var deviceId = FindSelectedIoVolume()?.PhysicalDisk?.DeviceId;
+        return int.TryParse(deviceId, out var diskNumber) &&
+               _cacheReadEstimates.TryGetValue(diskNumber, out ratio);
+    }
+
+    private static IReadOnlyDictionary<int, double> BuildCacheReadEstimates(
+        MonitorSnapshot previous,
+        MonitorSnapshot current)
+    {
+        if (!previous.IsMonitoring ||
+            !current.IsMonitoring ||
+            previous.LocalDate != current.LocalDate ||
+            previous.PhysicalDisks is not { Count: > 0 } ||
+            current.PhysicalDisks is not { Count: > 0 })
+        {
+            return new Dictionary<int, double>();
+        }
+
+        var result = new Dictionary<int, double>();
+        foreach (var currentPhysical in current.PhysicalDisks)
+        {
+            var previousPhysical = previous.PhysicalDisks.FirstOrDefault(
+                item => item.DiskNumber == currentPhysical.DiskNumber);
+            var disk = current.Volumes
+                .Select(item => item.PhysicalDisk)
+                .Where(item => item is not null)
+                .DistinctBy(item => item!.DeviceId, StringComparer.OrdinalIgnoreCase)
+                .FirstOrDefault(item =>
+                    int.TryParse(item!.DeviceId, out var number) &&
+                    number == currentPhysical.DiskNumber);
+            if (previousPhysical is null || disk is null)
+            {
+                continue;
+            }
+
+            var volumeIds = disk.VolumeIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var previousLogical = SumLogicalReads(previous.Volumes, volumeIds);
+            var currentLogical = SumLogicalReads(current.Volumes, volumeIds);
+            var logicalDelta = Math.Max(0, currentLogical - previousLogical);
+            var physicalDelta = Math.Max(
+                0,
+                currentPhysical.ReadBytes - previousPhysical.ReadBytes);
+            if (CacheReadEstimator.TryEstimate(logicalDelta, physicalDelta, out var ratio))
+            {
+                result[currentPhysical.DiskNumber] = ratio;
+            }
+        }
+
+        return result;
+    }
+
+    private static long SumLogicalReads(
+        IEnumerable<VolumeIoSnapshot> volumes,
+        IReadOnlySet<string> volumeIds)
+    {
+        long total = 0;
+        foreach (var volume in volumes.Where(item => volumeIds.Contains(item.VolumeId)))
+        {
+            var amount = Math.Max(0, volume.ReadBytes);
+            total = total > long.MaxValue - amount ? long.MaxValue : total + amount;
+        }
+
+        return total;
     }
 
     private bool SetField<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)

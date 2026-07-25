@@ -31,7 +31,7 @@ public partial class PetWindow : Window
     private const int DbtDeviceArrival = 0x8000;
     private const int DbtDeviceRemoveComplete = 0x8004;
     private const double PanelWidth = 390;
-    private const double PanelEstimatedHeight = 724;
+    private const double PanelEstimatedHeight = 770;
     private const double PanelGap = 10;
     private readonly PetPositionStore _positionStore;
     private readonly PetViewModel _viewModel;

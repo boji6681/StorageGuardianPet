@@ -60,6 +60,8 @@ internal static class Program
         Run("按卷隔离读写统计", TestVolumeIoIsolation, failures);
         Run("同应用多进程合并", TestApplicationAggregation, failures);
         Run("按事件时间拆分小时统计", TestHourlyAggregation, failures);
+        Run("物理磁盘实际 I/O 按日按小时统计", TestPhysicalDiskIoAggregation, failures);
+        Run("缓存型高读取使用同区间估算", TestCacheReadEstimation, failures);
         Run("跨日统计自动重置", TestDailyReset, failures);
         Run("读写量格式化", TestByteSizeFormatting, failures);
         Run("写入异常阈值", TestWriteWarningThreshold, failures);
@@ -77,7 +79,7 @@ internal static class Program
         Console.WriteLine();
         if (failures.Count == 0)
         {
-            Console.WriteLine("全部 40 项自检通过。");
+            Console.WriteLine("全部 42 项自检通过。");
             return 0;
         }
 
@@ -94,7 +96,7 @@ internal static class Program
     {
         Assert(ProjectIdentity.OriginalAuthor == "boji6681", "原创作者标记不正确");
         Assert(ProjectIdentity.ProjectId == "SGP-2026-BOJI6681", "项目唯一编号不正确");
-        Assert(ProjectIdentity.Version == "0.10.1", "项目身份版本没有同步更新");
+        Assert(ProjectIdentity.Version == "0.11.0", "项目身份版本没有同步更新");
         Assert(
             ProjectIdentity.RepositoryUrl == "https://github.com/boji6681/StorageGuardianPet",
             "原始项目地址不正确");
@@ -696,6 +698,45 @@ internal static class Program
             "完整持久化快照没有保存应用日累计");
     }
 
+    private static void TestPhysicalDiskIoAggregation()
+    {
+        var today = BeijingTime.Today;
+        var aggregator = new PhysicalDiskIoAggregator(today);
+        var midnight = new DateTimeOffset(
+            today.ToDateTime(TimeOnly.MinValue),
+            BeijingTime.UtcOffset);
+
+        aggregator.Record(0, 200, 30, midnight.AddHours(8));
+        aggregator.Record(0, 300, 70, midnight.AddHours(9));
+        aggregator.Record(1, 50, 20, midnight.AddHours(9));
+
+        var daily = aggregator.CreateSnapshots();
+        Assert(daily.Count == 2, "物理磁盘没有按磁盘编号隔离");
+        Assert(daily.Single(item => item.DiskNumber == 0).ReadBytes == 500,
+            "物理磁盘当日读取累计不正确");
+        Assert(daily.Single(item => item.DiskNumber == 0).WriteBytes == 100,
+            "物理磁盘当日写入累计不正确");
+
+        var hourly = aggregator.CreateHourlySnapshots();
+        Assert(hourly.Count == 3, "物理磁盘每小时分桶不正确");
+        Assert(hourly.Single(item => item.DiskNumber == 0 && item.Hour == 8).ReadBytes == 200,
+            "物理磁盘 8 点读取量不正确");
+        Assert(hourly.Single(item => item.DiskNumber == 1 && item.Hour == 9).WriteBytes == 20,
+            "第二块物理磁盘的小时写入量不正确");
+    }
+
+    private static void TestCacheReadEstimation()
+    {
+        var logical = 1024L * 1024 * 1024;
+        Assert(CacheReadEstimator.TryEstimate(logical, 20L * 1024 * 1024, out var ratio),
+            "逻辑读取远高于同区间物理读取时没有识别为缓存型高读取");
+        Assert(ratio > 0.97d, "缓存型高读取估算比例不正确");
+        Assert(!CacheReadEstimator.TryEstimate(64L * 1024 * 1024, 0, out _),
+            "过小样本不应触发缓存型高读取提示");
+        Assert(!CacheReadEstimator.TryEstimate(logical, logical, out _),
+            "物理读取不低于逻辑读取时不应提示缓存型高读取");
+    }
+
     private static void TestDailyReset()
     {
         var yesterday = BeijingTime.Today.AddDays(-1);
@@ -742,6 +783,22 @@ internal static class Program
         };
         Assert(StorageWarningEvaluator.IsDailyWriteWarning(overThreshold),
             "写入量超过 100 GB 后没有触发告警");
+
+        var logicalHighButPhysicalLow = overThreshold with
+        {
+            PhysicalDisks =
+            [
+                new PhysicalDiskIoSnapshot(
+                    BeijingTime.Today,
+                    0,
+                    20 * gibibyte,
+                    10 * gibibyte)
+            ]
+        };
+        Assert(!StorageWarningEvaluator.IsDailyWriteWarning(logicalHighButPhysicalLow),
+            "已有物理磁盘数据时仍错误使用逻辑写入触发寿命告警");
+        Assert(StorageWarningEvaluator.UsesPhysicalDiskIo(logicalHighButPhysicalLow),
+            "没有识别到可用的物理磁盘实际 I/O 数据");
     }
 
     private static void TestSqliteMigration()
@@ -811,6 +868,15 @@ internal static class Program
                 """;
             Assert(Convert.ToInt32(runtimeTableCheck.ExecuteScalar()) == 1,
                 "旧库升级后没有创建每日运行时长表");
+            using var physicalTableCheck = verify.CreateCommand();
+            physicalTableCheck.CommandText = """
+                SELECT COUNT(*)
+                FROM sqlite_master
+                WHERE type = 'table'
+                  AND name IN ('daily_physical_disk_io', 'hourly_physical_disk_io');
+                """;
+            Assert(Convert.ToInt32(physicalTableCheck.ExecuteScalar()) == 2,
+                "旧库升级后没有创建物理磁盘实际 I/O 表");
         }
         finally
         {
@@ -869,7 +935,13 @@ internal static class Program
                 true,
                 "active",
                 "测试",
-                [new VolumeIoSnapshot("D:", 1024, 2048, [application], PhysicalDisk: diskHealth)]);
+                [new VolumeIoSnapshot("D:", 1024, 2048, [application], PhysicalDisk: diskHealth)],
+                [new PhysicalDiskIoSnapshot(
+                    BeijingTime.Today,
+                    1,
+                    4096,
+                    8192,
+                    "测试 NVMe SSD")]);
 
             var hour = BeijingTime.Now.Hour;
             var hourlySnapshot = new HourlyVolumeSnapshot(
@@ -879,7 +951,13 @@ internal static class Program
                 1024,
                 2048,
                 [application]);
-            repository.SaveSnapshot(snapshot, [hourlySnapshot]);
+            var hourlyPhysical = new HourlyPhysicalDiskIoSnapshot(
+                snapshot.LocalDate,
+                hour,
+                1,
+                4096,
+                8192);
+            repository.SaveSnapshot(snapshot, [hourlySnapshot], [hourlyPhysical]);
             repository.AddRuntimeSample(snapshot.LocalDate, BeijingTime.Now, 12);
             repository.AddRuntimeSample(snapshot.LocalDate, BeijingTime.Now.AddSeconds(18), 18);
 
@@ -897,8 +975,20 @@ internal static class Program
                 ]
             };
             repository.SaveSnapshot(
-                smallerSnapshot,
-                [hourlySnapshot with { ReadBytes = 100, WriteBytes = 200 }]);
+                smallerSnapshot with
+                {
+                    PhysicalDisks =
+                    [
+                        new PhysicalDiskIoSnapshot(
+                            snapshot.LocalDate,
+                            1,
+                            400,
+                            800,
+                            "测试 NVMe SSD")
+                    ]
+                },
+                [hourlySnapshot with { ReadBytes = 100, WriteBytes = 200 }],
+                [hourlyPhysical with { ReadBytes = 400, WriteBytes = 800 }]);
             var history = repository.GetHistory(30);
             Assert(history.Count == 2, "SQLite 历史数量不正确");
             Assert(history[0].VolumeId == "D:", "SQLite 盘符不正确");
@@ -914,6 +1004,19 @@ internal static class Program
             var restoredHourly = repository.LoadHourly(snapshot.LocalDate).Single();
             Assert(restoredHourly.ReadBytes == 1024 && restoredHourly.WriteBytes == 2048,
                 "SQLite 每小时卷统计没有正确恢复或发生倒退");
+            var restoredPhysical = repository.LoadPhysicalToday(snapshot.LocalDate).Single();
+            Assert(restoredPhysical.ReadBytes == 4096 && restoredPhysical.WriteBytes == 8192,
+                "SQLite 物理磁盘当日实际 I/O 没有正确恢复或发生倒退");
+            var restoredHourlyPhysical =
+                repository.LoadHourlyPhysical(snapshot.LocalDate).Single();
+            Assert(
+                restoredHourlyPhysical.ReadBytes == 4096 &&
+                restoredHourlyPhysical.WriteBytes == 8192,
+                "SQLite 物理磁盘每小时实际 I/O 没有正确恢复或发生倒退");
+            Assert(repository.GetDailyPhysicalDiskHistory(30).Count == 1,
+                "SQLite 每日物理磁盘实际 I/O 历史数量不正确");
+            Assert(repository.GetHourlyPhysicalDiskHistory(30).Count == 1,
+                "SQLite 每小时物理磁盘实际 I/O 历史数量不正确");
 
             var cumulative = repository.GetCumulativeTotalsBefore(BeijingTime.Today);
             Assert(cumulative.Single().ReadBytes == 500 && cumulative.Single().WriteBytes == 600,

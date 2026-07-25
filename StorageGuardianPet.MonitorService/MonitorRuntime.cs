@@ -14,6 +14,7 @@ namespace StorageGuardianPet.MonitorService;
 internal sealed class MonitorRuntime : IAsyncDisposable
 {
     private readonly DailyIoAggregator _aggregator = new();
+    private readonly PhysicalDiskIoAggregator _physicalAggregator = new();
     private readonly SqliteStatisticsRepository _repository;
     private readonly WindowsSmartReader _smartReader = new();
     private readonly CancellationTokenSource _stopping = new();
@@ -66,6 +67,15 @@ internal sealed class MonitorRuntime : IAsyncDisposable
                 ServiceLogger.Write("已从 SQLite 恢复今日累计读写数据。");
             }
 
+            var physicalToday = _repository.LoadPhysicalToday(BeijingTime.Today);
+            _physicalAggregator.Restore(physicalToday);
+            _physicalAggregator.RestoreHourly(
+                _repository.LoadHourlyPhysical(BeijingTime.Today));
+            if (physicalToday.Count > 0)
+            {
+                ServiceLogger.Write("已从 SQLite 恢复今日物理磁盘实际 I/O 数据。");
+            }
+
             RefreshCumulativeBaseline(BeijingTime.Today);
             _databaseAvailable = true;
             RecordRuntimeSample();
@@ -81,12 +91,14 @@ internal sealed class MonitorRuntime : IAsyncDisposable
             GetHistory,
             GetHourlyApplicationHistory,
             GetRuntimeHistory,
-            GetDailyApplicationHistory);
+            GetDailyApplicationHistory,
+            GetDailyPhysicalDiskHistory,
+            GetHourlyPhysicalDiskHistory);
         _pipeServer.Start(_stopping.Token);
 
         try
         {
-            _diskMonitor = new EtwDiskMonitor(_aggregator);
+            _diskMonitor = new EtwDiskMonitor(_aggregator, _physicalAggregator);
             _diskMonitor.Faulted += OnMonitorFaulted;
             _diskMonitor.Start();
             TryRefreshDiskHealth();
@@ -94,8 +106,8 @@ internal sealed class MonitorRuntime : IAsyncDisposable
                 true,
                 "active",
                 _databaseAvailable
-                    ? "真实应用逻辑 I/O 与 SMART 监控中 · 今日数据已自动保存"
-                    : "真实应用逻辑 I/O 与 SMART 监控中 · SQLite 暂不可用");
+                    ? "应用逻辑 I/O、硬盘实际 I/O 与 SMART 监控中 · 今日数据已自动保存"
+                    : "应用逻辑 I/O、硬盘实际 I/O 与 SMART 监控中 · SQLite 暂不可用");
             ServiceLogger.Write("ETW 磁盘监控已启动。");
             _smartTask = Task.Run(() => SmartLoopAsync(_stopping.Token));
             if (_databaseAvailable)
@@ -182,7 +194,10 @@ internal sealed class MonitorRuntime : IAsyncDisposable
                 _statusMessage);
         }
 
-        return EnrichSnapshot(dailySnapshot);
+        return EnrichSnapshot(dailySnapshot with
+        {
+            PhysicalDisks = _physicalAggregator.CreateSnapshots()
+        });
     }
 
     private IReadOnlyList<DailyVolumeHistory> GetHistory(int days)
@@ -261,6 +276,44 @@ internal sealed class MonitorRuntime : IAsyncDisposable
         }
     }
 
+    private IReadOnlyList<DailyPhysicalDiskIoHistory> GetDailyPhysicalDiskHistory(int days)
+    {
+        if (!_databaseAvailable)
+        {
+            return Array.Empty<DailyPhysicalDiskIoHistory>();
+        }
+
+        try
+        {
+            TrySaveSnapshot();
+            return _repository.GetDailyPhysicalDiskHistory(days);
+        }
+        catch (Exception exception)
+        {
+            ServiceLogger.Write("读取每日物理磁盘实际 I/O 历史失败。", exception);
+            return Array.Empty<DailyPhysicalDiskIoHistory>();
+        }
+    }
+
+    private IReadOnlyList<HourlyPhysicalDiskIoHistory> GetHourlyPhysicalDiskHistory(int days)
+    {
+        if (!_databaseAvailable)
+        {
+            return Array.Empty<HourlyPhysicalDiskIoHistory>();
+        }
+
+        try
+        {
+            TrySaveSnapshot();
+            return _repository.GetHourlyPhysicalDiskHistory(days);
+        }
+        catch (Exception exception)
+        {
+            ServiceLogger.Write("读取每小时物理磁盘实际 I/O 历史失败。", exception);
+            return Array.Empty<HourlyPhysicalDiskIoHistory>();
+        }
+    }
+
     private async Task PersistLoopAsync(CancellationToken cancellationToken)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
@@ -293,8 +346,12 @@ internal sealed class MonitorRuntime : IAsyncDisposable
             }
 
             _repository.SaveSnapshot(
-                EnrichSnapshot(persistenceSnapshot),
-                _aggregator.CreateHourlySnapshots());
+                EnrichSnapshot(persistenceSnapshot with
+                {
+                    PhysicalDisks = _physicalAggregator.CreateSnapshots()
+                }),
+                _aggregator.CreateHourlySnapshots(),
+                _physicalAggregator.CreateHourlySnapshots());
             RecordRuntimeSample();
         }
         catch (Exception exception)
@@ -383,7 +440,21 @@ internal sealed class MonitorRuntime : IAsyncDisposable
             .OrderBy(item => item.VolumeId, StringComparer.OrdinalIgnoreCase)
             .ToArray();
 
-        return snapshot with { Volumes = enriched };
+        var physicalDisks = (snapshot.PhysicalDisks ?? Array.Empty<PhysicalDiskIoSnapshot>())
+            .Select(item =>
+            {
+                var disk = health.FirstOrDefault(candidate =>
+                    TryParseDiskNumber(candidate.DeviceId) == item.DiskNumber);
+                return item with { DiskName = disk?.Model ?? item.DiskName };
+            })
+            .OrderBy(item => item.DiskNumber)
+            .ToArray();
+
+        return snapshot with
+        {
+            Volumes = enriched,
+            PhysicalDisks = physicalDisks
+        };
     }
 
     private void TryRefreshDiskHealth()
@@ -450,6 +521,11 @@ internal sealed class MonitorRuntime : IAsyncDisposable
         right = Math.Max(0, right);
         return left > long.MaxValue - right ? long.MaxValue : left + right;
     }
+
+    private static int? TryParseDiskNumber(string? deviceId) =>
+        int.TryParse(deviceId, out var diskNumber) && diskNumber >= 0
+            ? diskNumber
+            : null;
 
     private void SetStatus(bool isMonitoring, string code, string message)
     {

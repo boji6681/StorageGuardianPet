@@ -7,10 +7,10 @@
     <RootNamespace>StorageGuardianPet.MonitorService</RootNamespace>
     <AssemblyName>硬盘桌面助手监控服务</AssemblyName>
     <Product>硬盘桌面助手监控服务</Product>
-    <Description>硬盘桌面助手按卷应用读写监控服务</Description>
+    <Description>硬盘桌面助手应用逻辑与物理磁盘实际读写监控服务</Description>
     <Company>boji6681</Company>
-    <Version>0.10.1</Version>
-    <FileVersion>0.10.1</FileVersion>
+    <Version>0.11.0</Version>
+    <FileVersion>0.11.0</FileVersion>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>

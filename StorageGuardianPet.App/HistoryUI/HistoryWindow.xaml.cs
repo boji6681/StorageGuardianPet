@@ -44,11 +44,20 @@ public partial class HistoryWindow : Window
         {
             var dailyTask = _monitorClient.GetHistoryAsync(90, _stopping.Token);
             var hourlyTask = _monitorClient.GetHourlyApplicationHistoryAsync(90, _stopping.Token);
-            await Task.WhenAll(dailyTask, hourlyTask);
+            var dailyPhysicalTask =
+                _monitorClient.GetDailyPhysicalDiskHistoryAsync(90, _stopping.Token);
+            var hourlyPhysicalTask =
+                _monitorClient.GetHourlyPhysicalDiskHistoryAsync(90, _stopping.Token);
+            await Task.WhenAll(
+                dailyTask,
+                hourlyTask,
+                dailyPhysicalTask,
+                hourlyPhysicalTask);
 
             PopulateDailyHistory(await dailyTask);
             _hourlyHistory = await hourlyTask;
             InitializeHourlyFilters();
+            PopulatePhysicalHistory(await dailyPhysicalTask, await hourlyPhysicalTask);
         }
         catch (OperationCanceledException)
         {
@@ -58,6 +67,7 @@ public partial class HistoryWindow : Window
         {
             DailyStatusText.Text = "历史记录读取失败：" + exception.Message;
             HourlyStatusText.Text = "每小时应用明细读取失败：" + exception.Message;
+            PhysicalStatusText.Text = "物理硬盘实际 I/O 历史读取失败：" + exception.Message;
         }
     }
 
@@ -85,7 +95,39 @@ public partial class HistoryWindow : Window
         DailyHistoryGrid.ItemsSource = rows;
         DailyStatusText.Text = rows.Length == 0
             ? "暂无每日汇总；监控组件运行约 5 秒后会自动写入第一条数据"
-            : $"共 {rows.Length} 条每日磁盘记录 · 数据库每 5 秒自动保存";
+            : $"共 {rows.Length} 条每日逻辑卷记录 · 数据库每 5 秒自动保存";
+    }
+
+    private void PopulatePhysicalHistory(
+        IReadOnlyList<DailyPhysicalDiskIoHistory> daily,
+        IReadOnlyList<HourlyPhysicalDiskIoHistory> hourly)
+    {
+        var dailyRows = daily
+            .Select(item => new DailyPhysicalDiskIoRow(
+                item.Date.ToString("yyyy-MM-dd"),
+                $"磁盘 {item.DiskNumber}",
+                item.DiskName ?? $"物理磁盘 {item.DiskNumber}",
+                ByteSizeFormatter.Format(item.ReadBytes),
+                ByteSizeFormatter.Format(item.WriteBytes),
+                ByteSizeFormatter.Format(SafeAdd(item.ReadBytes, item.WriteBytes)),
+                BeijingTime.Convert(item.UpdatedAt).ToString("MM-dd HH:mm:ss")))
+            .ToArray();
+        var hourlyRows = hourly
+            .Select(item => new HourlyPhysicalDiskIoRow(
+                item.Date.ToString("yyyy-MM-dd"),
+                FormatHour(item.Hour),
+                $"磁盘 {item.DiskNumber}",
+                item.DiskName ?? $"物理磁盘 {item.DiskNumber}",
+                ByteSizeFormatter.Format(item.ReadBytes),
+                ByteSizeFormatter.Format(item.WriteBytes),
+                ByteSizeFormatter.Format(SafeAdd(item.ReadBytes, item.WriteBytes))))
+            .ToArray();
+
+        DailyPhysicalGrid.ItemsSource = dailyRows;
+        HourlyPhysicalGrid.ItemsSource = hourlyRows;
+        PhysicalStatusText.Text = dailyRows.Length == 0
+            ? "暂无物理硬盘实际 I/O；新版监控组件运行约 5 秒后开始保存"
+            : $"最近 90 天：{dailyRows.Length} 条每日记录 · {hourlyRows.Length} 条每小时记录";
     }
 
     private void InitializeHourlyFilters()
@@ -224,6 +266,13 @@ public partial class HistoryWindow : Window
     }
 
     private static string FormatHour(int hour) => $"{hour:00}:00 - {hour:00}:59";
+
+    private static long SafeAdd(long left, long right)
+    {
+        left = Math.Max(0, left);
+        right = Math.Max(0, right);
+        return left > long.MaxValue - right ? long.MaxValue : left + right;
+    }
 
     private void CloseButton_Click(object sender, RoutedEventArgs e) => Close();
 

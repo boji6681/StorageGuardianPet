@@ -285,7 +285,7 @@
                Opened="InfoPopup_Opened">
             <Border x:Name="InfoPanel"
                     Width="390"
-                    MaxHeight="720"
+                    MaxHeight="770"
                     Margin="12"
                     Padding="18"
                     CornerRadius="22"
@@ -399,6 +399,8 @@
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
                             <Grid>
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
@@ -447,13 +449,13 @@
                                     <ColumnDefinition Width="*" /><ColumnDefinition Width="1" /><ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
                                 <StackPanel>
-                                    <TextBlock Text="今日读取" Foreground="{DynamicResource ThemeMutedTextBrush}" FontSize="10.5" />
+                                    <TextBlock Text="今日逻辑读取" Foreground="{DynamicResource ThemeMutedTextBrush}" FontSize="10.5" />
                                     <TextBlock Text="{Binding TodayReadText}" Foreground="{DynamicResource ThemeReadBrush}"
                                                FontWeight="Bold" FontSize="16" Margin="0,2,0,0" />
                                 </StackPanel>
                                 <Border Grid.Column="1" Background="{DynamicResource ThemeDividerBrush}" Margin="0,1" />
                                 <StackPanel Grid.Column="2" Margin="14,0,0,0">
-                                    <TextBlock Text="今日写入" Foreground="{DynamicResource ThemeMutedTextBrush}" FontSize="10.5" />
+                                    <TextBlock Text="今日逻辑写入" Foreground="{DynamicResource ThemeMutedTextBrush}" FontSize="10.5" />
                                     <TextBlock Text="{Binding TodayWriteText}" Foreground="{DynamicResource ThemeWriteBrush}"
                                                FontWeight="Bold" FontSize="16" Margin="0,2,0,0" />
                                 </StackPanel>
@@ -461,16 +463,45 @@
                             <Grid Grid.Row="5" Margin="0,7,0,0">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                                 <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="累计读取  " Foreground="{DynamicResource ThemeMutedTextBrush}" FontSize="10" />
+                                    <TextBlock Text="逻辑累计读取  " Foreground="{DynamicResource ThemeMutedTextBrush}" FontSize="10" />
                                     <TextBlock Text="{Binding CumulativeReadText, Mode=OneWay}" Foreground="{DynamicResource ThemeReadBrush}"
                                                FontSize="10" FontWeight="SemiBold" />
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
-                                    <TextBlock Text="累计写入  " Foreground="{DynamicResource ThemeMutedTextBrush}" FontSize="10" />
+                                    <TextBlock Text="逻辑累计写入  " Foreground="{DynamicResource ThemeMutedTextBrush}" FontSize="10" />
                                     <TextBlock Text="{Binding CumulativeWriteText, Mode=OneWay}" Foreground="{DynamicResource ThemeWriteBrush}"
                                                FontSize="10" FontWeight="SemiBold" />
                                 </StackPanel>
                             </Grid>
+                            <Grid Grid.Row="6" Margin="0,7,0,0"
+                                  ToolTip="{Binding PhysicalIoToolTipText}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="硬盘实际读取  " Foreground="{DynamicResource ThemeMutedTextBrush}" FontSize="10" />
+                                    <TextBlock Text="{Binding TodayPhysicalReadText}" Foreground="{DynamicResource ThemeReadBrush}"
+                                               FontSize="10" FontWeight="SemiBold" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
+                                    <TextBlock Text="硬盘实际写入  " Foreground="{DynamicResource ThemeMutedTextBrush}" FontSize="10" />
+                                    <TextBlock Text="{Binding TodayPhysicalWriteText}" Foreground="{DynamicResource ThemeWriteBrush}"
+                                               FontSize="10" FontWeight="SemiBold" />
+                                </StackPanel>
+                            </Grid>
+                            <Border Grid.Row="7"
+                                    Margin="0,7,0,0"
+                                    CornerRadius="7"
+                                    Padding="7,4"
+                                    Background="{DynamicResource ThemeAccentSoftBrush}"
+                                    Visibility="{Binding CacheReadHintVisibility}"
+                                    ToolTip="{Binding PhysicalIoToolTipText}">
+                                <TextBlock Text="{Binding CacheReadHintText}"
+                                           Foreground="{DynamicResource ThemeAccentBrush}"
+                                           FontSize="9.5"
+                                           TextAlignment="Center" />
+                            </Border>
                         </Grid>
                     </Border>
 
@@ -483,7 +514,7 @@
 
                     <Grid Margin="1,0,1,8">
                         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                        <TextBlock Text="应用读写排行" Foreground="{DynamicResource ThemeTextBrush}" FontWeight="SemiBold" />
+                        <TextBlock Text="应用逻辑读写排行" Foreground="{DynamicResource ThemeTextBrush}" FontWeight="SemiBold" />
                         <TextBlock Grid.Column="1" Text="{Binding RankingModeText}"
                                    Foreground="{DynamicResource ThemeAccentBrush}" FontSize="11" />
                     </Grid>
@@ -493,10 +524,10 @@
                             Padding="7" Margin="0,0,0,8">
                         <StackPanel>
                             <UniformGrid Columns="2" Margin="0,0,0,7">
-                                <RadioButton x:Name="ReadRankingButton" GroupName="RankingMode" Content="读取 Top 5"
+                                <RadioButton x:Name="ReadRankingButton" GroupName="RankingMode" Content="逻辑读取 Top 5"
                                              IsChecked="True" Style="{StaticResource RankingSegmentStyle}"
                                              Click="ReadRankingButton_Click" />
-                                <RadioButton x:Name="WriteRankingButton" GroupName="RankingMode" Content="写入 Top 5"
+                                <RadioButton x:Name="WriteRankingButton" GroupName="RankingMode" Content="逻辑写入 Top 5"
                                              Style="{StaticResource RankingSegmentStyle}" Click="WriteRankingButton_Click" />
                             </UniformGrid>
                             <ItemsControl ItemsSource="{Binding RankingItems}" Visibility="{Binding RankingListVisibility}">
