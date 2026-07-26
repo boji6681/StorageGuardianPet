@@ -5,4 +5,11 @@
     <Nullable>enable</Nullable>
     <RootNamespace>StorageGuardianPet.Core</RootNamespace>
   </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="DeviceRules\device-rules.json"
+                      LogicalName="StorageGuardianPet.DeviceRules.json" />
+    <None Update="DeviceRules\device-rules.json"
+          CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

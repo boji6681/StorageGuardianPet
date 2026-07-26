@@ -80,8 +80,10 @@ public sealed partial class WindowsSmartReader
                     _ => reportedMediaType
                 };
                 var reportedHealth = MapHealthState(GetInt32(disk, "HealthStatus"));
-                var healthState = ata?.Smart?.HealthState ??
-                                  NormalizeFallbackHealth(busType, reportedHealth);
+                var healthState = ata?.Smart?.HealthState is { } ataHealth &&
+                                  ataHealth != DiskHealthState.Unknown
+                    ? ataHealth
+                    : NormalizeFallbackHealth(busType, reportedHealth);
                 var healthDetail = ata?.Smart?.HealthDetail;
                 if (nvme is { CriticalWarning: not 0 } &&
                     healthState == DiskHealthState.Healthy)
@@ -89,6 +91,44 @@ public sealed partial class WindowsSmartReader
                     healthState = DiskHealthState.Warning;
                     healthDetail = $"NVMe Critical Warning 0x{nvme.CriticalWarning:X2}";
                 }
+
+                var temperature = nvme?.TemperatureCelsius ??
+                                  ata?.Smart?.TemperatureCelsius ??
+                                  reliability.TemperatureCelsius;
+                var wearPercent = nvme?.PercentageUsed ?? ata?.Smart?.WearPercent;
+                var powerOnHours = nvme?.PowerOnHours ??
+                                   ata?.Smart?.PowerOnHours ??
+                                   reliability.PowerOnHours;
+                var powerCycles = PositiveOrNull(nvme?.PowerCycles) ??
+                                  PositiveOrNull(ata?.Smart?.PowerCycleCount);
+                var lifetimeReadBytes =
+                    NvmeHealthLogParser.ConvertDataUnitsToBytes(nvme?.DataUnitsRead ?? 0) ??
+                    ConvertAtaHostUnitsToBytes(
+                        ata?.Smart?.HostReadsRawUnits,
+                        ata?.Smart?.HostCounterUnitBytes);
+                var lifetimeWriteBytes =
+                    NvmeHealthLogParser.ConvertDataUnitsToBytes(nvme?.DataUnitsWritten ?? 0) ??
+                    ConvertAtaHostUnitsToBytes(
+                        ata?.Smart?.HostWritesRawUnits,
+                        ata?.Smart?.HostCounterUnitBytes);
+                var lifetimeReadDisplayGigabytes =
+                    ata?.Smart?.HostCounterDisplayMode == AtaHostCounterDisplayMode.RawGigabytes
+                        ? PositiveOrNull(ata.Smart.HostReadsRawUnits)
+                        : null;
+                var lifetimeWriteDisplayGigabytes =
+                    ata?.Smart?.HostCounterDisplayMode == AtaHostCounterDisplayMode.RawGigabytes
+                        ? PositiveOrNull(ata.Smart.HostWritesRawUnits)
+                        : null;
+                var evidence = BuildEvidence(
+                    nvme,
+                    nvmeIdentity,
+                    ata,
+                    pcieLink,
+                    reliability,
+                    reportedHealth,
+                    mediaType,
+                    lifetimeReadBytes,
+                    lifetimeWriteBytes);
 
                 snapshots.Add(new PhysicalDiskHealthSnapshot(
                     deviceId,
@@ -99,14 +139,10 @@ public sealed partial class WindowsSmartReader
                     mediaType,
                     busType,
                     healthState,
-                    nvme?.TemperatureCelsius ??
-                    ata?.Smart?.TemperatureCelsius ??
-                    reliability.TemperatureCelsius,
+                    temperature,
                     reliability.TemperatureMaxCelsius,
-                    nvme?.PercentageUsed ?? ata?.Smart?.WearPercent,
-                    nvme?.PowerOnHours ??
-                    ata?.Smart?.PowerOnHours ??
-                    reliability.PowerOnHours,
+                    wearPercent,
+                    powerOnHours,
                     reliability.ReadErrorsTotal,
                     reliability.WriteErrorsTotal,
                     volumesByDisk.TryGetValue(deviceId, out var volumes)
@@ -118,18 +154,21 @@ public sealed partial class WindowsSmartReader
                     GetText(disk, "FirmwareVersion"),
                     ata?.Identity.SpindleSpeedRpm ??
                     NormalizeSpindleSpeed(GetUInt32(disk, "SpindleSpeed")),
-                    PositiveOrNull(nvme?.PowerCycles) ??
-                    PositiveOrNull(ata?.Smart?.PowerCycleCount),
-                    NvmeHealthLogParser.ConvertDataUnitsToBytes(nvme?.DataUnitsRead ?? 0) ??
-                    ConvertAtaHostUnitsToBytes(model, ata?.Smart?.HostReadsRawUnits),
-                    NvmeHealthLogParser.ConvertDataUnitsToBytes(nvme?.DataUnitsWritten ?? 0) ??
-                    ConvertAtaHostUnitsToBytes(model, ata?.Smart?.HostWritesRawUnits),
+                    powerCycles,
+                    lifetimeReadBytes,
+                    lifetimeWriteBytes,
                     pcieLink?.CurrentMode ?? ata?.Identity.CurrentTransferMode,
                     pcieLink?.MaximumMode ?? ata?.Identity.MaximumTransferMode,
                     string.Equals(busType, "USB", StringComparison.OrdinalIgnoreCase) && ata is not null
                         ? "USB/UASP → Serial ATA"
                         : null,
-                    healthDetail));
+                    healthDetail,
+                    evidence,
+                    ata?.Smart?.MatchedRuleId,
+                    ata?.RulePackVersion,
+                    lifetimeReadDisplayGigabytes,
+                    lifetimeWriteDisplayGigabytes,
+                    ata?.Smart?.RawAttributes));
             }
         }
 
@@ -296,29 +335,283 @@ public sealed partial class WindowsSmartReader
             : reportedHealth;
     }
 
-    private static long? ConvertAtaHostUnitsToBytes(string model, long? rawUnits)
+    private static long? ConvertAtaHostUnitsToBytes(long? rawUnits, long? unitBytes)
     {
-        if (rawUnits is null or <= 0 || !UsesSectorBasedHostCounters(model))
+        if (rawUnits is null or <= 0 || unitBytes is null or <= 0)
         {
             return null;
         }
 
-        const long sectorBytes = 512;
-        return rawUnits > long.MaxValue / sectorBytes
+        return rawUnits > long.MaxValue / unitBytes
             ? long.MaxValue
-            : rawUnits.Value * sectorBytes;
+            : rawUnits.Value * unitBytes.Value;
     }
 
-    private static bool UsesSectorBasedHostCounters(string model)
+    private static IReadOnlyList<DiskFieldEvidence> BuildEvidence(
+        NvmeHealthLogSnapshot? nvme,
+        NvmeIdentitySnapshot? nvmeIdentity,
+        WindowsAtaDeviceSnapshot? ata,
+        PcieLinkSnapshot? pcieLink,
+        ReliabilityValues reliability,
+        DiskHealthState reportedHealth,
+        string mediaType,
+        long? lifetimeReadBytes,
+        long? lifetimeWriteBytes)
     {
-        string[] knownPrefixes =
-        [
-            "FANXIANG", "SAMSUNG", "KINGSTON", "SANDISK", "WDC", "WD ",
-            "CRUCIAL", "CT", "ADATA", "LEXAR", "KIOXIA"
-        ];
-        return knownPrefixes.Any(prefix =>
-            model.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+        var result = new List<DiskFieldEvidence>();
+        if (nvmeIdentity is not null)
+        {
+            result.Add(Protocol(
+                DiskEvidenceFields.Identity,
+                "NVMe Identify Controller",
+                "型号、固件和序列号来自 NVMe 标准 Identify Controller 数据。"));
+        }
+        else if (ata is not null)
+        {
+            result.Add(Protocol(
+                DiskEvidenceFields.Identity,
+                "ATA IDENTIFY DEVICE",
+                "型号、固件和序列号来自 ATA 标准 IDENTIFY DEVICE 数据。"));
+        }
+        else
+        {
+            result.Add(SystemReported(
+                DiskEvidenceFields.Identity,
+                "Windows MSFT_PhysicalDisk",
+                "设备身份由 Windows 存储管理层报告，桥接或 RAID 环境可能经过改写。"));
+        }
+
+        if (nvme is not null)
+        {
+            result.Add(Protocol(
+                DiskEvidenceFields.Health,
+                "NVMe SMART/Health Log",
+                "健康状态依据 NVMe Critical Warning；寿命百分比不作为故障告警。"));
+            AddNvmeEvidence(result, nvme);
+        }
+        else
+        {
+            if (ata?.Smart is { HealthState: not DiskHealthState.Unknown })
+            {
+                result.Add(new DiskFieldEvidence(
+                    DiskEvidenceFields.Health,
+                    "ATA SMART DATA/THRESHOLDS",
+                    DiskEvidenceConfidence.CrossVerified,
+                    "健康状态依据设备阈值表及常用 HDD 关键属性交叉判断。"));
+            }
+            else
+            {
+                result.Add(reportedHealth == DiskHealthState.Unknown
+                    ? Unavailable(DiskEvidenceFields.Health, "设备未提供可验证的 SMART 健康状态。")
+                    : SystemReported(
+                        DiskEvidenceFields.Health,
+                        "Windows MSFT_PhysicalDisk",
+                        "ATA SMART 未提供完整阈值状态，健康状态由 Windows 存储管理层报告。"));
+            }
+
+            if (ata?.Smart is not null)
+            {
+                AddAtaEvidence(result, ata);
+            }
+            else
+            {
+                AddUnavailableHealthFields(result, mediaType);
+            }
+        }
+
+        if (pcieLink is not null)
+        {
+            result.Add(SystemReported(
+                DiskEvidenceFields.TransferMode,
+                "Windows PCIe 设备属性",
+                "PCIe 当前链路和最大链路由 Windows 即插即用设备属性报告。"));
+        }
+        else if (ata?.Identity.CurrentTransferMode is not null ||
+                 ata?.Identity.MaximumTransferMode is not null)
+        {
+            result.Add(Protocol(
+                DiskEvidenceFields.TransferMode,
+                "ATA IDENTIFY DEVICE",
+                "SATA 当前协商速率和最大支持速率来自 ATA IDENTIFY 标准字。"));
+        }
+        else
+        {
+            result.Add(Unavailable(
+                DiskEvidenceFields.TransferMode,
+                "设备或桥接控制器未提供可验证的传输模式。"));
+        }
+
+        if (ata?.Identity.SpindleSpeedRpm is not null)
+        {
+            result.Add(Protocol(
+                DiskEvidenceFields.RotationRate,
+                "ATA IDENTIFY DEVICE",
+                "机械转速来自 ATA IDENTIFY nominal media rotation rate。"));
+        }
+        else if (string.Equals(mediaType, "HDD", StringComparison.OrdinalIgnoreCase))
+        {
+            result.Add(Unavailable(
+                DiskEvidenceFields.RotationRate,
+                "机械硬盘未提供可验证的标称转速。"));
+        }
+
+        EnsureLifetimeEvidence(result, DiskEvidenceFields.LifetimeRead, lifetimeReadBytes);
+        EnsureLifetimeEvidence(result, DiskEvidenceFields.LifetimeWrite, lifetimeWriteBytes);
+        EnsureCounterEvidence(
+            result,
+            DiskEvidenceFields.PowerOnHours,
+            nvme?.PowerOnHours ?? ata?.Smart?.PowerOnHours ?? reliability.PowerOnHours,
+            "设备未提供可验证的通电时间。");
+        EnsureCounterEvidence(
+            result,
+            DiskEvidenceFields.PowerCycles,
+            PositiveOrNull(nvme?.PowerCycles) ?? PositiveOrNull(ata?.Smart?.PowerCycleCount),
+            "设备未提供可验证的通电次数。");
+        return result;
     }
+
+    private static void AddNvmeEvidence(
+        ICollection<DiskFieldEvidence> result,
+        NvmeHealthLogSnapshot nvme)
+    {
+        result.Add(nvme.TemperatureCelsius is not null
+            ? Protocol(DiskEvidenceFields.Temperature, "NVMe SMART/Health Log", "温度来自 NVMe 标准复合温度字段。")
+            : Unavailable(DiskEvidenceFields.Temperature, "NVMe 设备未报告有效温度。"));
+        result.Add(Protocol(
+            DiskEvidenceFields.LifeRemaining,
+            "NVMe SMART/Health Log",
+            "寿命剩余由 100 - Percentage Used 得到；Percentage Used 是厂商耐久度估计，允许超过 100。"));
+        result.Add(nvme.PowerOnHours > 0
+            ? Protocol(DiskEvidenceFields.PowerOnHours, "NVMe SMART/Health Log", "通电时间来自 NVMe 标准 Power On Hours 计数器。")
+            : Unavailable(DiskEvidenceFields.PowerOnHours, "NVMe 设备未报告通电时间。"));
+        result.Add(nvme.PowerCycles > 0
+            ? Protocol(DiskEvidenceFields.PowerCycles, "NVMe SMART/Health Log", "通电次数来自 NVMe 标准 Power Cycles 计数器。")
+            : Unavailable(DiskEvidenceFields.PowerCycles, "NVMe 设备未报告通电次数。"));
+        result.Add(nvme.DataUnitsRead > 0
+            ? Protocol(DiskEvidenceFields.LifetimeRead, "NVMe SMART/Health Log", "主机总读取按 NVMe 标准 Data Units Read × 512,000 字节换算。")
+            : Unavailable(DiskEvidenceFields.LifetimeRead, "NVMe 设备未报告 Data Units Read。"));
+        result.Add(nvme.DataUnitsWritten > 0
+            ? Protocol(DiskEvidenceFields.LifetimeWrite, "NVMe SMART/Health Log", "主机总写入按 NVMe 标准 Data Units Written × 512,000 字节换算。")
+            : Unavailable(DiskEvidenceFields.LifetimeWrite, "NVMe 设备未报告 Data Units Written。"));
+    }
+
+    private static void AddAtaEvidence(
+        ICollection<DiskFieldEvidence> result,
+        WindowsAtaDeviceSnapshot ata)
+    {
+        var smart = ata.Smart!;
+        result.Add(smart.TemperatureCelsius is not null
+            ? new DiskFieldEvidence(
+                DiskEvidenceFields.Temperature,
+                "ATA SMART 0xC2/0xBE",
+                DiskEvidenceConfidence.CrossVerified,
+                "温度来自常用 ATA SMART 温度属性；该属性编号不是所有厂商统一标准。")
+            : Unavailable(DiskEvidenceFields.Temperature, "设备未提供可解释的 ATA SMART 温度属性。"));
+        result.Add(smart.PowerOnHours is not null
+            ? new DiskFieldEvidence(
+                DiskEvidenceFields.PowerOnHours,
+                "ATA SMART 0x09",
+                DiskEvidenceConfidence.CrossVerified,
+                "通电时间按广泛采用的 SMART 0x09 小时口径解释。")
+            : Unavailable(DiskEvidenceFields.PowerOnHours, "设备未提供可解释的通电时间属性。"));
+        result.Add(smart.PowerCycleCount is not null
+            ? new DiskFieldEvidence(
+                DiskEvidenceFields.PowerCycles,
+                "ATA SMART 0x0C",
+                DiskEvidenceConfidence.CrossVerified,
+                "通电次数按广泛采用的 SMART 0x0C 口径解释。")
+            : Unavailable(DiskEvidenceFields.PowerCycles, "设备未提供可解释的通电次数属性。"));
+
+        if (smart.MatchedRuleId is not null)
+        {
+            AddAtaRuleEvidence(result, smart, DiskEvidenceFields.LifeRemaining, "SSD 寿命剩余");
+            AddAtaRuleEvidence(result, smart, DiskEvidenceFields.LifetimeRead, "主机总读取");
+            AddAtaRuleEvidence(result, smart, DiskEvidenceFields.LifetimeWrite, "主机总写入");
+        }
+        else if (smart.HasUnverifiedVendorCounters)
+        {
+            const string detail =
+                "已读取厂商 SMART 原始属性，但型号、固件和属性签名未命中可靠规则，因此不换算寿命及主机总读写。";
+            result.Add(Unverified(DiskEvidenceFields.LifeRemaining, detail));
+            result.Add(Unverified(DiskEvidenceFields.LifetimeRead, detail));
+            result.Add(Unverified(DiskEvidenceFields.LifetimeWrite, detail));
+        }
+        else
+        {
+            result.Add(Unavailable(DiskEvidenceFields.LifeRemaining, "设备未提供可解释的 SSD 寿命字段。"));
+            result.Add(Unavailable(DiskEvidenceFields.LifetimeRead, "设备未提供可解释的主机总读取字段。"));
+            result.Add(Unavailable(DiskEvidenceFields.LifetimeWrite, "设备未提供可解释的主机总写入字段。"));
+        }
+    }
+
+    private static void AddAtaRuleEvidence(
+        ICollection<DiskFieldEvidence> result,
+        AtaSmartSnapshot smart,
+        string field,
+        string name)
+    {
+        result.Add(new DiskFieldEvidence(
+            field,
+            smart.InterpretationSource ?? "ATA 厂商规则",
+            smart.InterpretationConfidence,
+            $"{name}使用型号、固件和 SMART 属性签名共同匹配的规则解释。",
+            smart.MatchedRuleId,
+            smart.InterpretationReferenceUrl));
+    }
+
+    private static void AddUnavailableHealthFields(
+        ICollection<DiskFieldEvidence> result,
+        string mediaType)
+    {
+        result.Add(Unavailable(DiskEvidenceFields.Temperature, "设备未提供可验证的温度。"));
+        if (string.Equals(mediaType, "SSD", StringComparison.OrdinalIgnoreCase))
+        {
+            result.Add(Unavailable(DiskEvidenceFields.LifeRemaining, "设备未提供可验证的 SSD 寿命字段。"));
+        }
+        result.Add(Unavailable(DiskEvidenceFields.PowerOnHours, "设备未提供可验证的通电时间。"));
+        result.Add(Unavailable(DiskEvidenceFields.PowerCycles, "设备未提供可验证的通电次数。"));
+        result.Add(Unavailable(DiskEvidenceFields.LifetimeRead, "设备未提供可验证的主机总读取字段。"));
+        result.Add(Unavailable(DiskEvidenceFields.LifetimeWrite, "设备未提供可验证的主机总写入字段。"));
+    }
+
+    private static void EnsureLifetimeEvidence(
+        ICollection<DiskFieldEvidence> result,
+        string field,
+        long? value)
+    {
+        if (value is not null || result.Any(item => item.Field == field))
+        {
+            return;
+        }
+
+        result.Add(Unavailable(field, "设备未提供可验证的硬盘寿命累计读写字段。"));
+    }
+
+    private static void EnsureCounterEvidence(
+        ICollection<DiskFieldEvidence> result,
+        string field,
+        long? value,
+        string unavailableDetail)
+    {
+        if (value is not null || result.Any(item => item.Field == field))
+        {
+            return;
+        }
+
+        result.Add(Unavailable(field, unavailableDetail));
+    }
+
+    private static DiskFieldEvidence Protocol(string field, string source, string detail) =>
+        new(field, source, DiskEvidenceConfidence.ProtocolVerified, detail);
+
+    private static DiskFieldEvidence SystemReported(string field, string source, string detail) =>
+        new(field, source, DiskEvidenceConfidence.SystemReported, detail);
+
+    private static DiskFieldEvidence Unverified(string field, string detail) =>
+        new(field, "未匹配设备规则", DiskEvidenceConfidence.Unverified, detail);
+
+    private static DiskFieldEvidence Unavailable(string field, string detail) =>
+        new(field, "设备未提供", DiskEvidenceConfidence.Unavailable, detail);
 
     private static string MapMediaType(int? value) => value switch
     {

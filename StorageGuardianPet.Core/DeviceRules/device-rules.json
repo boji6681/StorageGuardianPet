@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "packVersion": "2026.07.24.2",
+  "generatedAtUtc": "2026-07-24T06:00:00+00:00",
+  "ataRules": [
+    {
+      "ruleId": "ata.kingston.a400.s1z.phison.v1",
+      "vendor": "Kingston",
+      "modelPattern": "^KINGSTON SA400S37(?:120|240|480|960)G$",
+      "firmwarePattern": "^S1Z[0-9A-Z]+$",
+      "requiredAttributeIds": [231, 241, 242],
+      "remainingLifeAttributeId": 231,
+      "remainingLifeEncoding": "RawLowByteRemainingPercent",
+      "hostReadAttributeId": 242,
+      "hostWriteAttributeId": 241,
+      "hostUnitBytes": 1000000000,
+      "hostDisplayMode": "RawGigabytes",
+      "confidence": "CrossVerified",
+      "sourceTitle": "Kingston Phison SMART Attribute Details",
+      "sourceUrl": "https://media.kingston.com/support/downloads/MKP_521_Phison_SMART_attribute.pdf",
+      "verificationNote": "仅匹配 Kingston A400 完整型号、S1Z 固件族和 E7/F1/F2 属性签名；F1/F2 按厂商文档的 1 GB 单位解释。"
+    }
+  ]
+}

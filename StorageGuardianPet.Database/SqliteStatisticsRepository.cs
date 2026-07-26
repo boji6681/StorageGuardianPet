@@ -105,10 +105,34 @@ public sealed class SqliteStatisticsRepository
                     last_seen_at TEXT NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS daily_physical_disk_io (
+                    date TEXT NOT NULL,
+                    disk_number INTEGER NOT NULL,
+                    disk_name TEXT NULL,
+                    read_bytes INTEGER NOT NULL,
+                    write_bytes INTEGER NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (date, disk_number)
+                );
+
+                CREATE TABLE IF NOT EXISTS hourly_physical_disk_io (
+                    date TEXT NOT NULL,
+                    hour INTEGER NOT NULL,
+                    disk_number INTEGER NOT NULL,
+                    read_bytes INTEGER NOT NULL,
+                    write_bytes INTEGER NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (date, hour, disk_number)
+                );
+
                 CREATE INDEX IF NOT EXISTS idx_daily_volume_date
                     ON daily_volume_stats(date DESC);
                 CREATE INDEX IF NOT EXISTS idx_hourly_app_lookup
                     ON hourly_app_stats(date DESC, hour DESC, volume_id ASC);
+                CREATE INDEX IF NOT EXISTS idx_daily_physical_disk_date
+                    ON daily_physical_disk_io(date DESC, disk_number ASC);
+                CREATE INDEX IF NOT EXISTS idx_hourly_physical_disk_lookup
+                    ON hourly_physical_disk_io(date DESC, hour DESC, disk_number ASC);
                 """;
             command.ExecuteNonQuery();
 
@@ -125,7 +149,8 @@ public sealed class SqliteStatisticsRepository
 
     public void SaveSnapshot(
         MonitorSnapshot snapshot,
-        IReadOnlyList<HourlyVolumeSnapshot>? hourlySnapshots = null)
+        IReadOnlyList<HourlyVolumeSnapshot>? hourlySnapshots = null,
+        IReadOnlyList<HourlyPhysicalDiskIoSnapshot>? hourlyPhysicalSnapshots = null)
     {
         lock (_syncRoot)
         {
@@ -274,6 +299,66 @@ public sealed class SqliteStatisticsRepository
                     command.Parameters.AddWithValue("$updated", updatedAt);
                     command.ExecuteNonQuery();
                 }
+            }
+
+            foreach (var disk in snapshot.PhysicalDisks ?? Array.Empty<PhysicalDiskIoSnapshot>())
+            {
+                if (disk.Date != snapshot.LocalDate || disk.DiskNumber < 0)
+                {
+                    continue;
+                }
+
+                using var command = connection.CreateCommand();
+                command.Transaction = transaction;
+                command.CommandText = """
+                    INSERT INTO daily_physical_disk_io
+                        (date, disk_number, disk_name, read_bytes, write_bytes, updated_at)
+                    VALUES
+                        ($date, $diskNumber, $diskName, $read, $write, $updated)
+                    ON CONFLICT(date, disk_number) DO UPDATE SET
+                        disk_name = COALESCE(excluded.disk_name, daily_physical_disk_io.disk_name),
+                        read_bytes = MAX(daily_physical_disk_io.read_bytes, excluded.read_bytes),
+                        write_bytes = MAX(daily_physical_disk_io.write_bytes, excluded.write_bytes),
+                        updated_at = excluded.updated_at;
+                    """;
+                command.Parameters.AddWithValue("$date", date);
+                command.Parameters.AddWithValue("$diskNumber", disk.DiskNumber);
+                command.Parameters.AddWithValue("$diskName", (object?)disk.DiskName ?? DBNull.Value);
+                command.Parameters.AddWithValue("$read", Math.Max(0, disk.ReadBytes));
+                command.Parameters.AddWithValue("$write", Math.Max(0, disk.WriteBytes));
+                command.Parameters.AddWithValue("$updated", updatedAt);
+                command.ExecuteNonQuery();
+            }
+
+            foreach (var disk in hourlyPhysicalSnapshots ??
+                     Array.Empty<HourlyPhysicalDiskIoSnapshot>())
+            {
+                if (disk.Date != snapshot.LocalDate ||
+                    disk.Hour is < 0 or > 23 ||
+                    disk.DiskNumber < 0)
+                {
+                    continue;
+                }
+
+                using var command = connection.CreateCommand();
+                command.Transaction = transaction;
+                command.CommandText = """
+                    INSERT INTO hourly_physical_disk_io
+                        (date, hour, disk_number, read_bytes, write_bytes, updated_at)
+                    VALUES
+                        ($date, $hour, $diskNumber, $read, $write, $updated)
+                    ON CONFLICT(date, hour, disk_number) DO UPDATE SET
+                        read_bytes = MAX(hourly_physical_disk_io.read_bytes, excluded.read_bytes),
+                        write_bytes = MAX(hourly_physical_disk_io.write_bytes, excluded.write_bytes),
+                        updated_at = excluded.updated_at;
+                    """;
+                command.Parameters.AddWithValue("$date", date);
+                command.Parameters.AddWithValue("$hour", disk.Hour);
+                command.Parameters.AddWithValue("$diskNumber", disk.DiskNumber);
+                command.Parameters.AddWithValue("$read", Math.Max(0, disk.ReadBytes));
+                command.Parameters.AddWithValue("$write", Math.Max(0, disk.WriteBytes));
+                command.Parameters.AddWithValue("$updated", updatedAt);
+                command.ExecuteNonQuery();
             }
 
             transaction.Commit();
@@ -428,6 +513,64 @@ public sealed class SqliteStatisticsRepository
         }
     }
 
+    public IReadOnlyList<PhysicalDiskIoSnapshot> LoadPhysicalToday(DateOnly date)
+    {
+        lock (_syncRoot)
+        {
+            var result = new List<PhysicalDiskIoSnapshot>();
+            using var connection = OpenConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT disk_number, read_bytes, write_bytes, disk_name
+                FROM daily_physical_disk_io
+                WHERE date = $date
+                ORDER BY disk_number ASC;
+                """;
+            command.Parameters.AddWithValue("$date", date.ToString("yyyy-MM-dd"));
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                result.Add(new PhysicalDiskIoSnapshot(
+                    date,
+                    reader.GetInt32(0),
+                    Math.Max(0, reader.GetInt64(1)),
+                    Math.Max(0, reader.GetInt64(2)),
+                    reader.IsDBNull(3) ? null : reader.GetString(3)));
+            }
+
+            return result;
+        }
+    }
+
+    public IReadOnlyList<HourlyPhysicalDiskIoSnapshot> LoadHourlyPhysical(DateOnly date)
+    {
+        lock (_syncRoot)
+        {
+            var result = new List<HourlyPhysicalDiskIoSnapshot>();
+            using var connection = OpenConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT hour, disk_number, read_bytes, write_bytes
+                FROM hourly_physical_disk_io
+                WHERE date = $date
+                ORDER BY hour ASC, disk_number ASC;
+                """;
+            command.Parameters.AddWithValue("$date", date.ToString("yyyy-MM-dd"));
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                result.Add(new HourlyPhysicalDiskIoSnapshot(
+                    date,
+                    reader.GetInt32(0),
+                    reader.GetInt32(1),
+                    Math.Max(0, reader.GetInt64(2)),
+                    Math.Max(0, reader.GetInt64(3))));
+            }
+
+            return result;
+        }
+    }
+
     public IReadOnlyList<DailyVolumeHistory> GetHistory(int days)
     {
         lock (_syncRoot)
@@ -473,6 +616,92 @@ public sealed class SqliteStatisticsRepository
                     reader.IsDBNull(9) ? null : reader.GetString(9),
                     reader.IsDBNull(10) ? null : reader.GetInt32(10),
                     reader.IsDBNull(11) ? null : reader.GetInt64(11)));
+            }
+
+            return result;
+        }
+    }
+
+    public IReadOnlyList<DailyPhysicalDiskIoHistory> GetDailyPhysicalDiskHistory(int days)
+    {
+        lock (_syncRoot)
+        {
+            var safeDays = Math.Clamp(days, 1, 3650);
+            var cutoff = BeijingTime.Today
+                .AddDays(-(safeDays - 1))
+                .ToString("yyyy-MM-dd");
+            var result = new List<DailyPhysicalDiskIoHistory>();
+
+            using var connection = OpenConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT date, disk_number, disk_name, read_bytes, write_bytes, updated_at
+                FROM daily_physical_disk_io
+                WHERE date >= $cutoff
+                ORDER BY date DESC, disk_number ASC;
+                """;
+            command.Parameters.AddWithValue("$cutoff", cutoff);
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                if (!DateOnly.TryParse(reader.GetString(0), out var date) ||
+                    !DateTimeOffset.TryParse(reader.GetString(5), out var updatedAt))
+                {
+                    continue;
+                }
+
+                result.Add(new DailyPhysicalDiskIoHistory(
+                    date,
+                    reader.GetInt32(1),
+                    reader.IsDBNull(2) ? null : reader.GetString(2),
+                    Math.Max(0, reader.GetInt64(3)),
+                    Math.Max(0, reader.GetInt64(4)),
+                    updatedAt));
+            }
+
+            return result;
+        }
+    }
+
+    public IReadOnlyList<HourlyPhysicalDiskIoHistory> GetHourlyPhysicalDiskHistory(int days)
+    {
+        lock (_syncRoot)
+        {
+            var safeDays = Math.Clamp(days, 1, 3650);
+            var cutoff = BeijingTime.Today
+                .AddDays(-(safeDays - 1))
+                .ToString("yyyy-MM-dd");
+            var result = new List<HourlyPhysicalDiskIoHistory>();
+
+            using var connection = OpenConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT h.date, h.hour, h.disk_number, d.disk_name,
+                       h.read_bytes, h.write_bytes, h.updated_at
+                FROM hourly_physical_disk_io AS h
+                LEFT JOIN daily_physical_disk_io AS d
+                  ON d.date = h.date AND d.disk_number = h.disk_number
+                WHERE h.date >= $cutoff
+                ORDER BY h.date DESC, h.hour DESC, h.disk_number ASC;
+                """;
+            command.Parameters.AddWithValue("$cutoff", cutoff);
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                if (!DateOnly.TryParse(reader.GetString(0), out var date) ||
+                    !DateTimeOffset.TryParse(reader.GetString(6), out var updatedAt))
+                {
+                    continue;
+                }
+
+                result.Add(new HourlyPhysicalDiskIoHistory(
+                    date,
+                    reader.GetInt32(1),
+                    reader.GetInt32(2),
+                    reader.IsDBNull(3) ? null : reader.GetString(3),
+                    Math.Max(0, reader.GetInt64(4)),
+                    Math.Max(0, reader.GetInt64(5)),
+                    updatedAt));
             }
 
             return result;

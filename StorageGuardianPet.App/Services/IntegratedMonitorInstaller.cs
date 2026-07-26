@@ -8,6 +8,9 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
+using Microsoft.Win32;
+using StorageGuardianPet.Core;
+using StorageGuardianPet.Core.Models;
 using StorageGuardianPet.Core.Services;
 
 namespace StorageGuardianPet.Services;
@@ -23,7 +26,7 @@ public sealed class IntegratedMonitorInstaller
     public const string InstallArgument = "--install-monitor-service";
     private const string ServiceName = "StorageGuardianPetMonitor";
     private const string EmbeddedResourceName = "StorageGuardianPet.Embedded.MonitorService";
-    private const string ExpectedVersion = "0.9.6.0";
+    private const string ExpectedVersion = ProjectIdentity.Version;
 
     public static string InstalledServicePath => CurrentLayout.MonitorServicePath;
 
@@ -38,21 +41,26 @@ public sealed class IntegratedMonitorInstaller
             TimeSpan.FromMilliseconds(450),
             cancellationToken);
 
-        if (snapshot.IsMonitoring && IsExpectedVersionInstalled())
+        var registration = ReadRegisteredService();
+        var compatibility = EvaluateCompatibility(registration, snapshot);
+        if (compatibility.IsCompatible)
         {
-            return new MonitorInstallResult(true, false, "监控组件已运行");
+            return new MonitorInstallResult(true, false, $"监控组件 {ExpectedVersion} 已验证并运行");
         }
 
-        // 登录 Windows 时服务可能仍处于启动阶段，先短暂等待，避免不必要的 UAC。
-        if (IsExpectedVersionInstalled())
+        // 注册路径和文件版本已经正确时，服务可能只是登录后仍在启动；短暂等待协议握手，
+        // 但绝不接受旧路径、旧版本或缺少 IoHealth 的快照作为“安装成功”。
+        if (IsExpectedBinaryRegistered(registration))
         {
             for (var attempt = 0; attempt < 4; attempt++)
             {
                 await Task.Delay(500, cancellationToken);
                 snapshot = await client.GetSnapshotAsync(TimeSpan.FromMilliseconds(700), cancellationToken);
-                if (snapshot.IsMonitoring)
+                registration = ReadRegisteredService();
+                compatibility = EvaluateCompatibility(registration, snapshot);
+                if (compatibility.IsCompatible)
                 {
-                    return new MonitorInstallResult(true, false, "监控组件已运行");
+                    return new MonitorInstallResult(true, false, $"监控组件 {ExpectedVersion} 已验证并运行");
                 }
             }
         }
@@ -90,7 +98,10 @@ public sealed class IntegratedMonitorInstaller
         }
         catch (Win32Exception exception) when (exception.NativeErrorCode == 1223)
         {
-            return new MonitorInstallResult(false, true, "已取消权限确认，监控数据暂不可用");
+            return new MonitorInstallResult(
+                false,
+                true,
+                $"{compatibility.Message}；已取消权限确认，服务升级未完成");
         }
         catch (Exception exception) when (exception is Win32Exception or InvalidOperationException)
         {
@@ -102,15 +113,23 @@ public sealed class IntegratedMonitorInstaller
         {
             cancellationToken.ThrowIfCancellationRequested();
             snapshot = await client.GetSnapshotAsync(TimeSpan.FromMilliseconds(700), cancellationToken);
-            if (snapshot.IsMonitoring)
+            registration = ReadRegisteredService();
+            compatibility = EvaluateCompatibility(registration, snapshot);
+            if (compatibility.IsCompatible)
             {
-                return new MonitorInstallResult(true, false, "监控组件已自动安装并启动");
+                return new MonitorInstallResult(
+                    true,
+                    false,
+                    $"监控组件 {ExpectedVersion} 已自动升级、验证并启动");
             }
 
             await Task.Delay(500, cancellationToken);
         }
 
-        return new MonitorInstallResult(false, false, "监控组件已经安装，但启动通信超时");
+        return new MonitorInstallResult(
+            false,
+            false,
+            $"监控组件升级后验证超时：{compatibility.Message}");
     }
 
     public static int InstallFromEmbeddedResource()
@@ -157,7 +176,7 @@ public sealed class IntegratedMonitorInstaller
             ]);
             RunScOptional([
                 "description", ServiceName,
-                "按逻辑卷采集应用读写量，并提供给硬盘桌面助手。"
+                "采集应用逻辑 I/O、磁盘层 I/O，并使用独立性能计数器进行可信度校验。"
             ]);
             RunScOptional([
                 "failure", ServiceName,
@@ -166,7 +185,7 @@ public sealed class IntegratedMonitorInstaller
             ]);
             RunScRequired(["start", ServiceName]);
             WriteInstallLog(
-                $"内嵌监控组件 0.9.6 已安装并启动。旧数据迁移 {migration.MigratedFileCount} 个文件。" +
+                $"内嵌监控组件 {ExpectedVersion} 已安装并启动。旧数据迁移 {migration.MigratedFileCount} 个文件。" +
                 (migration.Warnings.Count == 0
                     ? string.Empty
                     : Environment.NewLine + string.Join(Environment.NewLine, migration.Warnings)));
@@ -179,21 +198,41 @@ public sealed class IntegratedMonitorInstaller
         }
     }
 
-    private static bool IsExpectedVersionInstalled()
+    private static RegisteredServiceInfo ReadRegisteredService()
     {
         try
         {
-            return File.Exists(InstalledServicePath) &&
-                   string.Equals(
-                       FileVersionInfo.GetVersionInfo(InstalledServicePath).FileVersion,
-                       ExpectedVersion,
-                       StringComparison.OrdinalIgnoreCase);
+            using var key = Registry.LocalMachine.OpenSubKey(
+                $@"SYSTEM\CurrentControlSet\Services\{ServiceName}",
+                writable: false);
+            var imagePath = key?.GetValue("ImagePath") as string;
+            var executablePath = WindowsServiceImagePathParser.ExtractExecutablePath(imagePath);
+            var version = !string.IsNullOrWhiteSpace(executablePath) && File.Exists(executablePath)
+                ? FileVersionInfo.GetVersionInfo(executablePath).FileVersion
+                : null;
+            return new RegisteredServiceInfo(executablePath, version);
         }
-        catch
+        catch (Exception exception) when (
+            exception is UnauthorizedAccessException or IOException or System.Security.SecurityException)
         {
-            return false;
+            return new RegisteredServiceInfo(null, null);
         }
     }
+
+    private static bool IsExpectedBinaryRegistered(RegisteredServiceInfo registration) =>
+        !string.IsNullOrWhiteSpace(registration.ExecutablePath) &&
+        MonitorServiceCompatibility.PathsEqual(InstalledServicePath, registration.ExecutablePath) &&
+        string.Equals(registration.FileVersion, ExpectedVersion, StringComparison.OrdinalIgnoreCase);
+
+    private static MonitorServiceCompatibilityResult EvaluateCompatibility(
+        RegisteredServiceInfo registration,
+        MonitorSnapshot snapshot) =>
+        MonitorServiceCompatibility.Evaluate(
+            InstalledServicePath,
+            registration.ExecutablePath,
+            ExpectedVersion,
+            registration.FileVersion,
+            snapshot);
 
     private static void StopAndDeleteExistingService()
     {
@@ -318,4 +357,6 @@ public sealed class IntegratedMonitorInstaller
             // 安装结果不能因日志失败而改变。
         }
     }
+
+    private sealed record RegisteredServiceInfo(string? ExecutablePath, string? FileVersion);
 }

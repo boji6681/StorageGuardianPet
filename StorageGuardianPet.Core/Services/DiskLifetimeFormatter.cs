@@ -33,4 +33,13 @@ public static class DiskLifetimeFormatter
         var gigabytes = bytes.Value / ToolGigabyte;
         return $"{gigabytes.ToString("N0", CultureInfo.CurrentCulture)} GB";
     }
+
+    /// <summary>
+    /// 仅用于规则已经确认“原始 SMART 数值就是十进制 GB”的设备。
+    /// 不再把该数值当成字节除以 1024³。
+    /// </summary>
+    public static string FormatRawGigabytes(long? gigabytes) =>
+        gigabytes is null or < 0
+            ? "--"
+            : $"{gigabytes.Value.ToString("N0", CultureInfo.CurrentCulture)} GB";
 }

@@ -24,6 +24,7 @@ public sealed class PortableStorageLayout
     public string ReportDirectory => Path.Combine(RootDirectory, "Reports", "Excel");
     public string AppLogDirectory => Path.Combine(RootDirectory, "Logs", "App");
     public string MonitorLogDirectory => Path.Combine(RootDirectory, "Logs", "Monitor");
+    public string DiagnosticLogDirectory => Path.Combine(RootDirectory, "Logs", "Diagnostics");
     public string MonitorServiceDirectory => Path.Combine(RootDirectory, "Runtime", "Monitor");
 
     public string DatabasePath => Path.Combine(DatabaseDirectory, "storage-history.db");
@@ -61,6 +62,7 @@ public sealed class PortableStorageLayout
         Directory.CreateDirectory(ReportDirectory);
         Directory.CreateDirectory(AppLogDirectory);
         Directory.CreateDirectory(MonitorLogDirectory);
+        Directory.CreateDirectory(DiagnosticLogDirectory);
         Directory.CreateDirectory(MonitorServiceDirectory);
     }
 }

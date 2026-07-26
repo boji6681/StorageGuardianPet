@@ -22,6 +22,8 @@ internal sealed class NamedPipeSnapshotServer : IAsyncDisposable
     private readonly Func<int, IReadOnlyList<HourlyApplicationHistory>> _hourlyHistoryFactory;
     private readonly Func<int, IReadOnlyList<DailyRuntimeHistory>> _runtimeHistoryFactory;
     private readonly Func<DateOnly, IReadOnlyList<DailyApplicationHistory>> _dailyAppHistoryFactory;
+    private readonly Func<int, IReadOnlyList<DailyPhysicalDiskIoHistory>> _dailyPhysicalHistoryFactory;
+    private readonly Func<int, IReadOnlyList<HourlyPhysicalDiskIoHistory>> _hourlyPhysicalHistoryFactory;
     private Task? _serverTask;
 
     public NamedPipeSnapshotServer(
@@ -29,13 +31,17 @@ internal sealed class NamedPipeSnapshotServer : IAsyncDisposable
         Func<int, IReadOnlyList<DailyVolumeHistory>> historyFactory,
         Func<int, IReadOnlyList<HourlyApplicationHistory>> hourlyHistoryFactory,
         Func<int, IReadOnlyList<DailyRuntimeHistory>> runtimeHistoryFactory,
-        Func<DateOnly, IReadOnlyList<DailyApplicationHistory>> dailyAppHistoryFactory)
+        Func<DateOnly, IReadOnlyList<DailyApplicationHistory>> dailyAppHistoryFactory,
+        Func<int, IReadOnlyList<DailyPhysicalDiskIoHistory>> dailyPhysicalHistoryFactory,
+        Func<int, IReadOnlyList<HourlyPhysicalDiskIoHistory>> hourlyPhysicalHistoryFactory)
     {
         _snapshotFactory = snapshotFactory;
         _historyFactory = historyFactory;
         _hourlyHistoryFactory = hourlyHistoryFactory;
         _runtimeHistoryFactory = runtimeHistoryFactory;
         _dailyAppHistoryFactory = dailyAppHistoryFactory;
+        _dailyPhysicalHistoryFactory = dailyPhysicalHistoryFactory;
+        _hourlyPhysicalHistoryFactory = hourlyPhysicalHistoryFactory;
     }
 
     public void Start(CancellationToken cancellationToken)
@@ -119,6 +125,18 @@ internal sealed class NamedPipeSnapshotServer : IAsyncDisposable
                  DateOnly.TryParse(command.Split(':', 2).ElementAtOrDefault(1), out var reportDate))
         {
             json = JsonSerializer.Serialize(_dailyAppHistoryFactory(reportDate), JsonOptions);
+        }
+        else if (command?.StartsWith("daily-physical-history:", StringComparison.OrdinalIgnoreCase) == true &&
+                 int.TryParse(command.Split(':', 2).ElementAtOrDefault(1), out var physicalDays))
+        {
+            json = JsonSerializer.Serialize(_dailyPhysicalHistoryFactory(physicalDays), JsonOptions);
+        }
+        else if (command?.StartsWith("hourly-physical-history:", StringComparison.OrdinalIgnoreCase) == true &&
+                 int.TryParse(command.Split(':', 2).ElementAtOrDefault(1), out var hourlyPhysicalDays))
+        {
+            json = JsonSerializer.Serialize(
+                _hourlyPhysicalHistoryFactory(hourlyPhysicalDays),
+                JsonOptions);
         }
         else
         {

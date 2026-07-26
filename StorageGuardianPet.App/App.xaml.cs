@@ -10,6 +10,7 @@ using System.Threading;
 using System.Windows;
 using System.Windows.Threading;
 using StorageGuardianPet.AboutUI;
+using StorageGuardianPet.Core;
 using StorageGuardianPet.Core.Services;
 using StorageGuardianPet.DiskDetailsUI;
 using StorageGuardianPet.HistoryUI;
@@ -541,6 +542,12 @@ public partial class App : System.Windows.Application
     private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
     {
         WriteCrashLog(e.Exception);
+        if (IsRecoverableReadOnlyBindingException(e.Exception))
+        {
+            // 只读展示字段的错误绑定不应导致整个桌宠进程退出。
+            // 错误仍会写入日志，便于定位具体 XAML；本版本同时移除了已知问题绑定。
+            e.Handled = true;
+        }
     }
 
     private static void OnUnhandledException(object sender, UnhandledExceptionEventArgs e)
@@ -562,7 +569,7 @@ public partial class App : System.Windows.Application
             var logPath = Path.Combine(logDirectory, "startup-error.log");
             File.AppendAllText(
                 logPath,
-                $"[{BeijingTime.Now:O}] Version 0.9.6{Environment.NewLine}" +
+                $"[{BeijingTime.Now:O}] Version {ProjectIdentity.Version}{Environment.NewLine}" +
                 exception + Environment.NewLine + Environment.NewLine);
         }
         catch
@@ -570,6 +577,12 @@ public partial class App : System.Windows.Application
             // 日志写入失败时不能再次触发未处理异常。
         }
     }
+
+    private static bool IsRecoverableReadOnlyBindingException(Exception exception) =>
+        exception is InvalidOperationException &&
+        exception.Message.Contains("TwoWay", StringComparison.Ordinal) &&
+        exception.Message.Contains("OneWayToSource", StringComparison.Ordinal) &&
+        exception.StackTrace?.Contains("MS.Internal.Data", StringComparison.Ordinal) == true;
 
     private static void WriteMigrationLog(
         string logDirectory,

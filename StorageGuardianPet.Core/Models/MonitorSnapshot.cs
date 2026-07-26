@@ -15,7 +15,11 @@ public sealed record MonitorSnapshot(
     bool IsMonitoring,
     string StatusCode,
     string StatusMessage,
-    IReadOnlyList<VolumeIoSnapshot> Volumes)
+    IReadOnlyList<VolumeIoSnapshot> Volumes,
+    IReadOnlyList<PhysicalDiskIoSnapshot>? PhysicalDisks = null,
+    IoMonitorHealthSnapshot? IoHealth = null,
+    int ProtocolVersion = 0,
+    string? ServiceVersion = null)
 {
     public static MonitorSnapshot Unavailable(string code, string message) =>
         new(
@@ -24,5 +28,6 @@ public sealed record MonitorSnapshot(
             false,
             code,
             message,
-            Array.Empty<VolumeIoSnapshot>());
+            Array.Empty<VolumeIoSnapshot>(),
+            Array.Empty<PhysicalDiskIoSnapshot>());
 }

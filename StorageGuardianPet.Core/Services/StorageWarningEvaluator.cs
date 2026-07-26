@@ -15,12 +15,26 @@ public static class StorageWarningEvaluator
 {
     public const long DailyWriteWarningBytes = 100L * 1024 * 1024 * 1024;
 
+    public static bool UsesPhysicalDiskIo(MonitorSnapshot snapshot) =>
+        snapshot.PhysicalDisks is { Count: > 0 };
+
     public static long GetDailyWriteBytes(MonitorSnapshot snapshot)
     {
-        long total = 0;
-        foreach (var volume in snapshot.Volumes)
+        if (UsesPhysicalDiskIo(snapshot))
         {
-            var amount = Math.Max(0, volume.WriteBytes);
+            return SumWithSaturation(
+                snapshot.PhysicalDisks!.Select(item => item.WriteBytes));
+        }
+
+        return SumWithSaturation(snapshot.Volumes.Select(item => item.WriteBytes));
+    }
+
+    private static long SumWithSaturation(IEnumerable<long> values)
+    {
+        long total = 0;
+        foreach (var value in values)
+        {
+            var amount = Math.Max(0, value);
             if (total > long.MaxValue - amount)
             {
                 return long.MaxValue;

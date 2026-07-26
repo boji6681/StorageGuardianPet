@@ -5,6 +5,7 @@
 // Project identity: SGP-2026-BOJI6681
 
 using System.ComponentModel;
+using System.IO;
 using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Threading;
@@ -20,6 +21,7 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
 {
     private readonly SystemPreviewService _systemPreviewService;
     private readonly MonitorPipeClient _monitorClient;
+    private readonly PetDiskActivityDetector _petActivityDetector = new();
     private readonly DispatcherTimer _clockTimer;
     private readonly CancellationTokenSource _stopping = new();
     private int _tickCount;
@@ -41,10 +43,9 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
     private bool _isWriteWarning;
     private bool _isAutoStartEnabled;
     private string? _monitorIntegrationStatus;
-    private string? _petActivityText;
-    private string? _activityVolumeId;
-    private long _lastActivityReadBytes = -1;
-    private long _lastActivityWriteBytes = -1;
+    private string _petActivityText = "空闲";
+    private IReadOnlyDictionary<int, double> _cacheReadEstimates =
+        new Dictionary<int, double>();
 
     public PetViewModel(
         SystemPreviewService systemPreviewService,
@@ -214,8 +215,47 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
     }
 
     public string SelectedDiskHealthDetailText =>
-        FindSelectedIoVolume()?.PhysicalDisk?.HealthDetail ??
-        "健康百分比仅在设备提供可信寿命数据时显示；机械硬盘不使用 SSD 寿命百分比。";
+        BuildSelectedDiskHealthDetail();
+
+    public string SelectedDiskStatusText
+    {
+        get
+        {
+            var disk = FindSelectedIoVolume()?.PhysicalDisk;
+            return disk is null
+                ? "状态待确认"
+                : DiskHealthDisplayFormatter.Format(disk.HealthState, null, null);
+        }
+    }
+
+    public string SelectedDiskLifeText
+    {
+        get
+        {
+            var disk = FindSelectedIoVolume()?.PhysicalDisk;
+            if (disk is null)
+            {
+                return "--";
+            }
+
+            if (!string.Equals(disk.MediaType, "SSD", StringComparison.OrdinalIgnoreCase))
+            {
+                return "不适用";
+            }
+
+            return disk.WearPercent is int used
+                ? $"{Math.Max(0, 100 - used)}%"
+                : FormatMissingDiskField(disk, DiskEvidenceFields.LifeRemaining);
+        }
+    }
+
+    public Visibility SelectedDiskLifeVisibility =>
+        string.Equals(
+            FindSelectedIoVolume()?.PhysicalDisk?.MediaType,
+            "SSD",
+            StringComparison.OrdinalIgnoreCase)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
 
     public string SelectedDiskBrandText =>
         FindSelectedIoVolume()?.PhysicalDisk?.Manufacturer ?? "--";
@@ -227,7 +267,9 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
         FindSelectedIoVolume()?.PhysicalDisk?.FirmwareVersion ?? "--";
 
     public string SelectedDiskSerialNumberText =>
-        FindSelectedIoVolume()?.PhysicalDisk?.SerialNumber ?? "--";
+        FindSelectedIoVolume()?.PhysicalDisk is { } disk
+            ? disk.SerialNumber ?? FormatMissingDiskField(disk, DiskEvidenceFields.Identity)
+            : "--";
 
     public string SelectedDiskInterfaceText
     {
@@ -261,7 +303,7 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
             }
 
             return disk.CurrentTransferMode is null && disk.MaximumTransferMode is null
-                ? "--"
+                ? FormatMissingDiskField(disk, DiskEvidenceFields.TransferMode)
                 : $"{disk.CurrentTransferMode ?? "--"} | {disk.MaximumTransferMode ?? "--"}";
         }
     }
@@ -283,25 +325,104 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
 
             return string.Equals(disk.MediaType, "SSD", StringComparison.OrdinalIgnoreCase)
                 ? "SSD"
-                : "--";
+                : FormatMissingDiskField(disk, DiskEvidenceFields.RotationRate);
         }
     }
 
-    public string SelectedDiskLifetimeReadText =>
-        DiskLifetimeFormatter.Format(FindSelectedIoVolume()?.PhysicalDisk?.LifetimeReadBytes);
+    public string SelectedDiskLifetimeReadText
+    {
+        get
+        {
+            var disk = FindSelectedIoVolume()?.PhysicalDisk;
+            return disk?.LifetimeReadDisplayGigabytes is long rawGigabytes
+                ? DiskLifetimeFormatter.FormatRawGigabytes(rawGigabytes)
+                : disk?.LifetimeReadBytes is long bytes
+                ? DiskLifetimeFormatter.Format(bytes)
+                : disk is null
+                    ? "--"
+                    : FormatMissingDiskField(disk, DiskEvidenceFields.LifetimeRead);
+        }
+    }
 
-    public string SelectedDiskLifetimeWriteText =>
-        DiskLifetimeFormatter.Format(FindSelectedIoVolume()?.PhysicalDisk?.LifetimeWriteBytes);
+    public string SelectedDiskLifetimeWriteText
+    {
+        get
+        {
+            var disk = FindSelectedIoVolume()?.PhysicalDisk;
+            return disk?.LifetimeWriteDisplayGigabytes is long rawGigabytes
+                ? DiskLifetimeFormatter.FormatRawGigabytes(rawGigabytes)
+                : disk?.LifetimeWriteBytes is long bytes
+                ? DiskLifetimeFormatter.Format(bytes)
+                : disk is null
+                    ? "--"
+                    : FormatMissingDiskField(disk, DiskEvidenceFields.LifetimeWrite);
+        }
+    }
 
     public string SelectedDiskPowerCycleText =>
-        FindSelectedIoVolume()?.PhysicalDisk?.PowerCycleCount is long count
-            ? $"{count:N0} 次"
+        FindSelectedIoVolume()?.PhysicalDisk is { } cycleDisk
+            ? cycleDisk.PowerCycleCount is long count
+                ? $"{count:N0} 次"
+                : FormatMissingDiskField(cycleDisk, DiskEvidenceFields.PowerCycles)
             : "--";
 
     public string SelectedDiskPowerOnHoursText =>
-        FindSelectedIoVolume()?.PhysicalDisk?.PowerOnHours is long hours
-            ? $"{hours:N0} 小时"
+        FindSelectedIoVolume()?.PhysicalDisk is { } hourDisk
+            ? hourDisk.PowerOnHours is long hours
+                ? $"{hours:N0} 小时"
+                : FormatMissingDiskField(hourDisk, DiskEvidenceFields.PowerOnHours)
             : "--";
+
+    public string SelectedDiskEvidenceSummaryText =>
+        DiskEvidenceFormatter.FormatSummary(FindSelectedIoVolume()?.PhysicalDisk?.Evidence);
+
+    public string SelectedDiskEvidenceIssueText =>
+        DiskEvidenceFormatter.FormatIssues(FindSelectedIoVolume()?.PhysicalDisk?.Evidence);
+
+    public string SelectedDiskRuleText
+    {
+        get
+        {
+            var disk = FindSelectedIoVolume()?.PhysicalDisk;
+            if (disk is null)
+            {
+                return "规则：尚未收到设备快照";
+            }
+
+            if (string.Equals(disk.BusType, "NVMe", StringComparison.OrdinalIgnoreCase))
+            {
+                return "规则：NVMe 标准协议解析（不依赖 SATA 厂商属性表）";
+            }
+
+            return disk.MatchedRuleId is not null
+                ? $"规则：{disk.MatchedRuleId} · 规则包 {disk.RulePackVersion ?? "未知"}"
+                : $"规则：未匹配厂商解释规则 · 规则包 {disk.RulePackVersion ?? "未知"}";
+        }
+    }
+
+    /// <summary>
+    /// 将当前设备的身份、来源证据和原始 SMART 属性写入便携目录。
+    /// 完整序列号不会写入文件，便于用户安全地提交规则样本。
+    /// </summary>
+    public string ExportSelectedDiskDiagnostics()
+    {
+        var volume = FindSelectedIoVolume() ??
+                     throw new InvalidOperationException("尚未收到所选盘符的监控快照。");
+        var disk = volume.PhysicalDisk ??
+                   throw new InvalidOperationException("所选盘符暂时没有物理硬盘信息。");
+        var layout = PortableStorageLayout.FromApplicationDirectory(AppContext.BaseDirectory);
+        layout.EnsureDirectories();
+        var safeDeviceId = string.Concat(
+            disk.DeviceId.Select(character =>
+                Path.GetInvalidFileNameChars().Contains(character) ? '_' : character));
+        var fileName = $"disk-{safeDeviceId}-{BeijingTime.Now:yyyyMMdd-HHmmss}.json";
+        var path = Path.Combine(layout.DiagnosticLogDirectory, fileName);
+        File.WriteAllText(
+            path,
+            DiskDiagnosticDocumentBuilder.CreateJson(disk, volume.VolumeId, _monitorSnapshot.IoHealth),
+            new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        return path;
+    }
 
     public string TodayReadText
     {
@@ -343,7 +464,110 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
         }
     }
 
-    public string RankingModeText => _showReadRanking ? "读取量 Top 5" : "写入量 Top 5";
+    public string TodayPhysicalReadText
+    {
+        get
+        {
+            var disk = FindSelectedPhysicalIo();
+            return _monitorSnapshot.IsMonitoring && disk is not null
+                ? ByteSizeFormatter.Format(disk.ReadBytes)
+                : "--";
+        }
+    }
+
+    public string TodayPhysicalWriteText
+    {
+        get
+        {
+            var disk = FindSelectedPhysicalIo();
+            return _monitorSnapshot.IsMonitoring && disk is not null
+                ? ByteSizeFormatter.Format(disk.WriteBytes)
+                : "--";
+        }
+    }
+
+    public string PhysicalIoToolTipText =>
+        "来自 Windows 内核 DiskIO 事件，表示到达物理磁盘驱动栈的实际 I/O；" +
+        "它不等同于 SSD 内部 NAND 写入量，也不会按应用强行归属。" +
+        Environment.NewLine + IoReliabilityToolTipText;
+
+    public string IoReliabilityText
+    {
+        get
+        {
+            var health = _monitorSnapshot.IoHealth;
+            if (!_monitorSnapshot.IsMonitoring)
+            {
+                return "采集校验：等待监控服务";
+            }
+
+            if (_monitorSnapshot.ProtocolVersion < MonitorProtocol.CurrentVersion ||
+                string.IsNullOrWhiteSpace(_monitorSnapshot.ServiceVersion))
+            {
+                return "采集校验：监控服务版本过旧";
+            }
+
+            if (health is null)
+            {
+                return "采集校验：健康数据未就绪";
+            }
+
+            if (health.EtwEventsLost > 0)
+            {
+                return $"采集校验：ETW 丢失 {health.EtwEventsLost:N0} 个事件";
+            }
+
+            return health.CrossValidationStatus switch
+            {
+                "consistent" => "采集校验：正常",
+                "idle" => "采集校验：等待磁盘活动",
+                "warming_up" => "采集校验：预热中",
+                "review" => "采集校验：持续观察",
+                "mismatch" => "采集校验：发现较大偏差",
+                _ => "采集校验：独立计数器不可用"
+            };
+        }
+    }
+
+    public string IoReliabilityToolTipText
+    {
+        get
+        {
+            var health = _monitorSnapshot.IoHealth;
+            if (_monitorSnapshot.IsMonitoring &&
+                (_monitorSnapshot.ProtocolVersion < MonitorProtocol.CurrentVersion ||
+                 string.IsNullOrWhiteSpace(_monitorSnapshot.ServiceVersion)))
+            {
+                return "检测到旧版后台监控服务，主程序将自动请求管理员权限完成升级。";
+            }
+
+            if (health is null)
+            {
+                return "尚未收到采集健康信息。";
+            }
+
+            return $"{health.CrossValidationMessage}；" +
+                   $"ETW 逻辑事件 {health.LogicalReadEvents + health.LogicalWriteEvents:N0} 个，" +
+                   $"物理事件 {health.PhysicalReadEvents + health.PhysicalWriteEvents:N0} 个，" +
+                   $"丢失 {health.EtwEventsLost:N0} 个。";
+        }
+    }
+
+    public Visibility CacheReadHintVisibility =>
+        TryGetCacheReadEstimate(out _) ? Visibility.Visible : Visibility.Collapsed;
+
+    public string CacheReadHintText
+    {
+        get
+        {
+            return TryGetCacheReadEstimate(out var ratio)
+                ? $"缓存型高读取：估算约 {ratio:P0} 未形成磁盘层读取"
+                : string.Empty;
+        }
+    }
+
+    public string RankingModeText =>
+        _showReadRanking ? "逻辑读取 Top 5" : "逻辑写入 Top 5";
 
     public bool IsAutoStartEnabled => _isAutoStartEnabled;
 
@@ -355,18 +579,17 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
         _isWriteWarning ? Visibility.Visible : Visibility.Collapsed;
 
     public string WriteWarningText =>
-        $"今日总写入异常：{ByteSizeFormatter.Format(StorageWarningEvaluator.GetDailyWriteBytes(_monitorSnapshot))}";
+        $"今日{(StorageWarningEvaluator.UsesPhysicalDiskIo(_monitorSnapshot) ? "硬盘实际" : "逻辑")}写入异常：" +
+        ByteSizeFormatter.Format(StorageWarningEvaluator.GetDailyWriteBytes(_monitorSnapshot));
 
-    public string PetActivityText => _petActivityText ?? string.Empty;
+    public string PetActivityText => _petActivityText;
 
     public Visibility PetActivityVisibility =>
-        string.IsNullOrWhiteSpace(_petActivityText) || _isWriteWarning
-            ? Visibility.Collapsed
-            : Visibility.Visible;
+        _isWriteWarning ? Visibility.Collapsed : Visibility.Visible;
 
     public string PetToolTipText => _isWriteWarning
         ? WriteWarningText + " · 悬停查看详情"
-        : string.IsNullOrWhiteSpace(_petActivityText)
+        : string.Equals(_petActivityText, "空闲", StringComparison.Ordinal)
             ? "拖动改变位置 · 悬停查看状态 · 右键切换主题"
             : _petActivityText + " · 悬停查看当前硬盘详情";
 
@@ -379,7 +602,8 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
                 return EffectiveMonitorStatus;
             }
 
-            return $"正在等待 {SelectedVolumeSelectorLabel} 产生新的{(_showReadRanking ? "读取" : "写入")}活动";
+            return $"正在等待 {SelectedVolumeSelectorLabel} 产生新的" +
+                   $"{(_showReadRanking ? "逻辑读取" : "逻辑写入")}活动";
         }
     }
 
@@ -524,6 +748,7 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
             var snapshot = await _monitorClient.GetSnapshotAsync(
                 TimeSpan.FromMilliseconds(650),
                 _stopping.Token);
+            _cacheReadEstimates = BuildCacheReadEstimates(_monitorSnapshot, snapshot);
             _monitorSnapshot = snapshot;
             UpdateSelectedVolumeStatistics();
         }
@@ -632,6 +857,13 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(TodayWriteText));
         OnPropertyChanged(nameof(CumulativeReadText));
         OnPropertyChanged(nameof(CumulativeWriteText));
+        OnPropertyChanged(nameof(TodayPhysicalReadText));
+        OnPropertyChanged(nameof(TodayPhysicalWriteText));
+        OnPropertyChanged(nameof(PhysicalIoToolTipText));
+        OnPropertyChanged(nameof(IoReliabilityText));
+        OnPropertyChanged(nameof(IoReliabilityToolTipText));
+        OnPropertyChanged(nameof(CacheReadHintVisibility));
+        OnPropertyChanged(nameof(CacheReadHintText));
         NotifySelectedDiskProperties();
         OnPropertyChanged(nameof(RankingEmptyDescription));
         OnPropertyChanged(nameof(MonitorStatusText));
@@ -645,34 +877,20 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
 
     private void UpdatePetActivity(VolumeIoSnapshot? volume)
     {
-        if (!_monitorSnapshot.IsMonitoring || volume is null)
+        var activity = _petActivityDetector.Update(
+            _monitorSnapshot.IsMonitoring,
+            volume?.VolumeId,
+            volume?.ReadBytes ?? 0,
+            volume?.WriteBytes ?? 0);
+        SetPetActivity(activity switch
         {
-            _activityVolumeId = null;
-            _lastActivityReadBytes = -1;
-            _lastActivityWriteBytes = -1;
-            SetPetActivity(null);
-            return;
-        }
-
-        if (!string.Equals(_activityVolumeId, volume.VolumeId, StringComparison.OrdinalIgnoreCase) ||
-            _lastActivityReadBytes < 0 ||
-            _lastActivityWriteBytes < 0)
-        {
-            _activityVolumeId = volume.VolumeId;
-            _lastActivityReadBytes = volume.ReadBytes;
-            _lastActivityWriteBytes = volume.WriteBytes;
-            SetPetActivity(null);
-            return;
-        }
-
-        var readDelta = Math.Max(0, volume.ReadBytes - _lastActivityReadBytes);
-        var writeDelta = Math.Max(0, volume.WriteBytes - _lastActivityWriteBytes);
-        _lastActivityReadBytes = volume.ReadBytes;
-        _lastActivityWriteBytes = volume.WriteBytes;
-        SetPetActivity(writeDelta > 0 ? "写入中" : readDelta > 0 ? "读取中" : null);
+            PetDiskActivity.Reading => "读取中",
+            PetDiskActivity.Writing => "写入中",
+            _ => "空闲"
+        });
     }
 
-    private void SetPetActivity(string? activityText)
+    private void SetPetActivity(string activityText)
     {
         if (string.Equals(_petActivityText, activityText, StringComparison.Ordinal))
         {
@@ -713,6 +931,9 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(SelectedDiskTemperatureText));
         OnPropertyChanged(nameof(SelectedDiskHealthText));
         OnPropertyChanged(nameof(SelectedDiskHealthDetailText));
+        OnPropertyChanged(nameof(SelectedDiskStatusText));
+        OnPropertyChanged(nameof(SelectedDiskLifeText));
+        OnPropertyChanged(nameof(SelectedDiskLifeVisibility));
         OnPropertyChanged(nameof(SelectedDiskBrandText));
         OnPropertyChanged(nameof(SelectedDiskModelText));
         OnPropertyChanged(nameof(SelectedDiskFirmwareText));
@@ -724,6 +945,38 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(SelectedDiskLifetimeWriteText));
         OnPropertyChanged(nameof(SelectedDiskPowerCycleText));
         OnPropertyChanged(nameof(SelectedDiskPowerOnHoursText));
+        OnPropertyChanged(nameof(SelectedDiskEvidenceSummaryText));
+        OnPropertyChanged(nameof(SelectedDiskEvidenceIssueText));
+        OnPropertyChanged(nameof(SelectedDiskRuleText));
+    }
+
+    private string BuildSelectedDiskHealthDetail()
+    {
+        var disk = FindSelectedIoVolume()?.PhysicalDisk;
+        if (disk is null)
+        {
+            return "尚未收到硬盘健康快照。";
+        }
+
+        var healthEvidence = disk.Evidence?
+            .FirstOrDefault(item => item.Field == DiskEvidenceFields.Health);
+        var lifeEvidence = disk.Evidence?
+            .FirstOrDefault(item => item.Field == DiskEvidenceFields.LifeRemaining);
+        return string.Join(
+            "；",
+            new[] { disk.HealthDetail, healthEvidence?.Detail, lifeEvidence?.Detail }
+                .Where(item => !string.IsNullOrWhiteSpace(item))
+                .Distinct(StringComparer.Ordinal));
+    }
+
+    private static string FormatMissingDiskField(
+        PhysicalDiskHealthSnapshot disk,
+        string field)
+    {
+        var evidence = disk.Evidence?.FirstOrDefault(item => item.Field == field);
+        return evidence?.Confidence == DiskEvidenceConfidence.Unverified
+            ? "--（解释未验证）"
+            : "--（设备未提供）";
     }
 
     private VolumeIoSnapshot? FindSelectedIoVolume()
@@ -733,6 +986,86 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
             ? null
             : _monitorSnapshot.Volumes.FirstOrDefault(
                 item => string.Equals(item.VolumeId, selectedId, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private PhysicalDiskIoSnapshot? FindSelectedPhysicalIo()
+    {
+        var deviceId = FindSelectedIoVolume()?.PhysicalDisk?.DeviceId;
+        if (!int.TryParse(deviceId, out var diskNumber) || diskNumber < 0)
+        {
+            return null;
+        }
+
+        return _monitorSnapshot.PhysicalDisks?.FirstOrDefault(
+            item => item.DiskNumber == diskNumber);
+    }
+
+    private bool TryGetCacheReadEstimate(out double ratio)
+    {
+        ratio = 0;
+        var deviceId = FindSelectedIoVolume()?.PhysicalDisk?.DeviceId;
+        return int.TryParse(deviceId, out var diskNumber) &&
+               _cacheReadEstimates.TryGetValue(diskNumber, out ratio);
+    }
+
+    private static IReadOnlyDictionary<int, double> BuildCacheReadEstimates(
+        MonitorSnapshot previous,
+        MonitorSnapshot current)
+    {
+        if (!previous.IsMonitoring ||
+            !current.IsMonitoring ||
+            previous.LocalDate != current.LocalDate ||
+            previous.PhysicalDisks is not { Count: > 0 } ||
+            current.PhysicalDisks is not { Count: > 0 })
+        {
+            return new Dictionary<int, double>();
+        }
+
+        var result = new Dictionary<int, double>();
+        foreach (var currentPhysical in current.PhysicalDisks)
+        {
+            var previousPhysical = previous.PhysicalDisks.FirstOrDefault(
+                item => item.DiskNumber == currentPhysical.DiskNumber);
+            var disk = current.Volumes
+                .Select(item => item.PhysicalDisk)
+                .Where(item => item is not null)
+                .DistinctBy(item => item!.DeviceId, StringComparer.OrdinalIgnoreCase)
+                .FirstOrDefault(item =>
+                    int.TryParse(item!.DeviceId, out var number) &&
+                    number == currentPhysical.DiskNumber);
+            if (previousPhysical is null || disk is null)
+            {
+                continue;
+            }
+
+            var volumeIds = disk.VolumeIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var previousLogical = SumLogicalReads(previous.Volumes, volumeIds);
+            var currentLogical = SumLogicalReads(current.Volumes, volumeIds);
+            var logicalDelta = Math.Max(0, currentLogical - previousLogical);
+            var physicalDelta = Math.Max(
+                0,
+                currentPhysical.ReadBytes - previousPhysical.ReadBytes);
+            if (CacheReadEstimator.TryEstimate(logicalDelta, physicalDelta, out var ratio))
+            {
+                result[currentPhysical.DiskNumber] = ratio;
+            }
+        }
+
+        return result;
+    }
+
+    private static long SumLogicalReads(
+        IEnumerable<VolumeIoSnapshot> volumes,
+        IReadOnlySet<string> volumeIds)
+    {
+        long total = 0;
+        foreach (var volume in volumes.Where(item => volumeIds.Contains(item.VolumeId)))
+        {
+            var amount = Math.Max(0, volume.ReadBytes);
+            total = total > long.MaxValue - amount ? long.MaxValue : total + amount;
+        }
+
+        return total;
     }
 
     private bool SetField<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)

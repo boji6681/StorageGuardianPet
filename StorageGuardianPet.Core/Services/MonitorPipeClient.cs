@@ -165,6 +165,60 @@ public sealed class MonitorPipeClient
         }
     }
 
+    public async Task<IReadOnlyList<DailyPhysicalDiskIoHistory>> GetDailyPhysicalDiskHistoryAsync(
+        int days = 30,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var safeDays = Math.Clamp(days, 1, 3650);
+            var json = await SendCommandAsync(
+                $"daily-physical-history:{safeDays}",
+                TimeSpan.FromSeconds(5),
+                cancellationToken);
+            return string.IsNullOrWhiteSpace(json)
+                ? Array.Empty<DailyPhysicalDiskIoHistory>()
+                : JsonSerializer.Deserialize<DailyPhysicalDiskIoHistory[]>(json, JsonOptions)
+                  ?? Array.Empty<DailyPhysicalDiskIoHistory>();
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception) when (
+            exception is OperationCanceledException or IOException or UnauthorizedAccessException or JsonException)
+        {
+            return Array.Empty<DailyPhysicalDiskIoHistory>();
+        }
+    }
+
+    public async Task<IReadOnlyList<HourlyPhysicalDiskIoHistory>> GetHourlyPhysicalDiskHistoryAsync(
+        int days = 30,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var safeDays = Math.Clamp(days, 1, 3650);
+            var json = await SendCommandAsync(
+                $"hourly-physical-history:{safeDays}",
+                TimeSpan.FromSeconds(5),
+                cancellationToken);
+            return string.IsNullOrWhiteSpace(json)
+                ? Array.Empty<HourlyPhysicalDiskIoHistory>()
+                : JsonSerializer.Deserialize<HourlyPhysicalDiskIoHistory[]>(json, JsonOptions)
+                  ?? Array.Empty<HourlyPhysicalDiskIoHistory>();
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception) when (
+            exception is OperationCanceledException or IOException or UnauthorizedAccessException or JsonException)
+        {
+            return Array.Empty<HourlyPhysicalDiskIoHistory>();
+        }
+    }
+
     private static async Task<string?> SendCommandAsync(
         string command,
         TimeSpan timeout,

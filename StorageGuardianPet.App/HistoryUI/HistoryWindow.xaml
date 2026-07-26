@@ -72,7 +72,7 @@
                 <TextBlock Text="存储读写历史"
                            FontSize="22"
                            FontWeight="SemiBold" />
-                <TextBlock Text="每日磁盘汇总 + 每小时应用读写明细"
+                <TextBlock Text="逻辑卷/应用读写 + Windows 磁盘层实际 I/O"
                            Foreground="{DynamicResource ThemeMutedTextBrush}"
                            Margin="0,5,0,0" />
             </StackPanel>
@@ -89,7 +89,7 @@
                     Margin="0,16,0,0"
                     Background="{DynamicResource ThemePanelBrush}"
                     BorderBrush="{DynamicResource ThemeBorderBrush}">
-            <TabItem Header="每日磁盘汇总">
+            <TabItem Header="每日逻辑卷汇总">
                 <Grid Margin="12">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -121,8 +121,8 @@
                             <DataGridTextColumn Header="物理磁盘" Binding="{Binding DiskName}" Width="*" />
                             <DataGridTextColumn Header="温度" Binding="{Binding TemperatureText}" Width="70" />
                             <DataGridTextColumn Header="健康" Binding="{Binding HealthText}" Width="70" />
-                            <DataGridTextColumn Header="读取" Binding="{Binding ReadText}" Width="110" />
-                            <DataGridTextColumn Header="写入" Binding="{Binding WriteText}" Width="110" />
+                            <DataGridTextColumn Header="逻辑读取" Binding="{Binding ReadText}" Width="110" />
+                            <DataGridTextColumn Header="逻辑写入" Binding="{Binding WriteText}" Width="110" />
                             <DataGridTextColumn Header="合计" Binding="{Binding TotalText}" Width="110" />
                             <DataGridTextColumn Header="最后保存" Binding="{Binding UpdatedText}" Width="130" />
                         </DataGrid.Columns>
@@ -135,7 +135,7 @@
                 </Grid>
             </TabItem>
 
-            <TabItem Header="每小时应用明细">
+            <TabItem Header="每小时应用逻辑明细">
                 <Grid Margin="12">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -189,13 +189,90 @@
                             <DataGridTextColumn Header="盘符" Binding="{Binding VolumeId}" Width="60" />
                             <DataGridTextColumn Header="应用名称" Binding="{Binding ApplicationName}" Width="*" />
                             <DataGridTextColumn Header="进程文件" Binding="{Binding ProcessFileName}" Width="160" />
-                            <DataGridTextColumn Header="读取" Binding="{Binding ReadText}" Width="110" />
-                            <DataGridTextColumn Header="写入" Binding="{Binding WriteText}" Width="110" />
+                            <DataGridTextColumn Header="逻辑读取" Binding="{Binding ReadText}" Width="110" />
+                            <DataGridTextColumn Header="逻辑写入" Binding="{Binding WriteText}" Width="110" />
                             <DataGridTextColumn Header="合计" Binding="{Binding TotalText}" Width="110" />
                         </DataGrid.Columns>
                     </DataGrid>
                     <TextBlock Grid.Row="3"
-                               Text="说明：小时归属固定按北京时间（UTC+8）的实际 I/O 事件时间计算；旧版仅保存日汇总，无法准确反推升级前的小时应用明细。"
+                               Text="说明：这里是应用请求的逻辑 I/O，可能命中系统或应用缓存；小时归属固定按北京时间（UTC+8）的事件时间计算。"
+                               Foreground="{DynamicResource ThemeMutedTextBrush}"
+                               FontSize="11"
+                               Margin="2,10,0,0" />
+                </Grid>
+            </TabItem>
+
+            <TabItem Header="物理硬盘实际 I/O">
+                <Grid Margin="12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <Border Background="{DynamicResource ThemePrimarySoftBrush}"
+                            CornerRadius="9"
+                            Padding="11,8"
+                            Margin="0,0,0,10">
+                        <TextBlock x:Name="PhysicalStatusText"
+                                   Text="正在读取物理硬盘实际 I/O…"
+                                   Foreground="{DynamicResource ThemeAccentBrush}" />
+                    </Border>
+                    <DataGrid x:Name="DailyPhysicalGrid"
+                              Grid.Row="1"
+                              AutoGenerateColumns="False"
+                              IsReadOnly="True"
+                              CanUserAddRows="False"
+                              CanUserDeleteRows="False"
+                              CanUserReorderColumns="False"
+                              HeadersVisibility="Column"
+                              GridLinesVisibility="None"
+                              AlternationCount="2"
+                              RowHeaderWidth="0"
+                              Background="{DynamicResource ThemeSurfaceBrush}"
+                              BorderBrush="{DynamicResource ThemeBorderBrush}"
+                              BorderThickness="1">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="日期" Binding="{Binding DateText}" Width="105" />
+                            <DataGridTextColumn Header="磁盘编号" Binding="{Binding DiskNumberText}" Width="85" />
+                            <DataGridTextColumn Header="物理磁盘" Binding="{Binding DiskName}" Width="*" />
+                            <DataGridTextColumn Header="实际读取" Binding="{Binding ReadText}" Width="115" />
+                            <DataGridTextColumn Header="实际写入" Binding="{Binding WriteText}" Width="115" />
+                            <DataGridTextColumn Header="合计" Binding="{Binding TotalText}" Width="115" />
+                            <DataGridTextColumn Header="最后保存" Binding="{Binding UpdatedText}" Width="130" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                    <TextBlock Grid.Row="2"
+                               Text="每小时物理硬盘实际 I/O"
+                               FontWeight="SemiBold"
+                               Margin="2,12,0,7" />
+                    <DataGrid x:Name="HourlyPhysicalGrid"
+                              Grid.Row="3"
+                              AutoGenerateColumns="False"
+                              IsReadOnly="True"
+                              CanUserAddRows="False"
+                              CanUserDeleteRows="False"
+                              CanUserReorderColumns="False"
+                              HeadersVisibility="Column"
+                              GridLinesVisibility="None"
+                              AlternationCount="2"
+                              RowHeaderWidth="0"
+                              Background="{DynamicResource ThemeSurfaceBrush}"
+                              BorderBrush="{DynamicResource ThemeBorderBrush}"
+                              BorderThickness="1">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="日期" Binding="{Binding DateText}" Width="105" />
+                            <DataGridTextColumn Header="小时" Binding="{Binding HourText}" Width="125" />
+                            <DataGridTextColumn Header="磁盘编号" Binding="{Binding DiskNumberText}" Width="85" />
+                            <DataGridTextColumn Header="物理磁盘" Binding="{Binding DiskName}" Width="*" />
+                            <DataGridTextColumn Header="实际读取" Binding="{Binding ReadText}" Width="115" />
+                            <DataGridTextColumn Header="实际写入" Binding="{Binding WriteText}" Width="115" />
+                            <DataGridTextColumn Header="合计" Binding="{Binding TotalText}" Width="115" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                    <TextBlock Grid.Row="4"
+                               Text="说明：数据来自 Windows 内核 DiskIO 事件，代表到达磁盘驱动栈的 I/O；不等同于 SSD 内部 NAND 写入量。升级前没有采集该口径，旧数据不会伪造或反推。"
                                Foreground="{DynamicResource ThemeMutedTextBrush}"
                                FontSize="11"
                                Margin="2,10,0,0" />
