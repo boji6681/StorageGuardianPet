@@ -41,6 +41,8 @@ internal static class Program
         Run("桌宠磁盘活动阈值", TestPetDiskActivityDetection, failures);
         Run("桌宠局部互动区域", TestPetInteractionRegions, failures);
         Run("系统预览快照", TestSystemPreview, failures);
+        Run("Windows 服务 ImagePath 解析", TestWindowsServiceImagePathParsing, failures);
+        Run("监控服务路径版本与协议联合校验", TestMonitorServiceCompatibility, failures);
         Run("历史筛选保留全部已识别盘符", TestHistoryVolumeFilter, failures);
         Run("容量刷新保持盘符按钮稳定", TestStableVolumeSelectors, failures);
         Run("固定北京时间边界", TestBeijingTimeBoundary, failures);
@@ -82,7 +84,7 @@ internal static class Program
         Console.WriteLine();
         if (failures.Count == 0)
         {
-            Console.WriteLine("全部 45 项自检通过。");
+            Console.WriteLine("全部 47 项自检通过。");
             return 0;
         }
 
@@ -99,7 +101,7 @@ internal static class Program
     {
         Assert(ProjectIdentity.OriginalAuthor == "boji6681", "原创作者标记不正确");
         Assert(ProjectIdentity.ProjectId == "SGP-2026-BOJI6681", "项目唯一编号不正确");
-        Assert(ProjectIdentity.Version == "0.12.0", "项目身份版本没有同步更新");
+        Assert(ProjectIdentity.Version == "0.12.1", "项目身份版本没有同步更新");
         Assert(
             ProjectIdentity.RepositoryUrl == "https://github.com/boji6681/StorageGuardianPet",
             "原始项目地址不正确");
@@ -113,6 +115,83 @@ internal static class Program
             "内嵌原创身份清单缺少项目唯一编号");
         Assert(manifestText.Contains(ProjectIdentity.RepositoryUrl, StringComparison.Ordinal),
             "内嵌原创身份清单缺少原始项目地址");
+    }
+
+    private static void TestWindowsServiceImagePathParsing()
+    {
+        const string expected = @"C:\便携版\Runtime\Monitor\硬盘桌面助手监控服务.exe";
+        Assert(
+            WindowsServiceImagePathParser.ExtractExecutablePath($"\"{expected}\" --service") == expected,
+            "带引号和参数的服务 ImagePath 解析失败");
+        Assert(
+            WindowsServiceImagePathParser.ExtractExecutablePath(expected + " --service") == expected,
+            "不带引号的服务 ImagePath 解析失败");
+        Assert(
+            WindowsServiceImagePathParser.ExtractExecutablePath("invalid service path") is null,
+            "无 EXE 的无效 ImagePath 被错误接受");
+    }
+
+    private static void TestMonitorServiceCompatibility()
+    {
+        const string expectedPath = @"C:\Portable\Runtime\Monitor\硬盘桌面助手监控服务.exe";
+        var now = new DateTimeOffset(2026, 7, 26, 11, 0, 0, TimeSpan.FromHours(8));
+        var health = new IoMonitorHealthSnapshot(
+            now.AddMinutes(-1),
+            10,
+            5,
+            0,
+            4,
+            2,
+            0,
+            64,
+            "warming_up",
+            "正在预热",
+            null,
+            []);
+        var currentSnapshot = new MonitorSnapshot(
+            now,
+            DateOnly.FromDateTime(now.DateTime),
+            true,
+            "active",
+            "监控中",
+            [],
+            [],
+            health,
+            MonitorProtocol.CurrentVersion,
+            "0.12.1");
+
+        var wrongPath = MonitorServiceCompatibility.Evaluate(
+            expectedPath,
+            @"C:\OldPortable\Runtime\Monitor\硬盘桌面助手监控服务.exe",
+            "0.12.1",
+            "0.12.1",
+            currentSnapshot);
+        Assert(!wrongPath.IsCompatible && wrongPath.Code == "service_path_mismatch",
+            "旧便携目录中的注册服务被误判为当前版本");
+
+        var oldSnapshot = currentSnapshot with
+        {
+            IoHealth = null,
+            ProtocolVersion = 0,
+            ServiceVersion = null
+        };
+        var oldProtocol = MonitorServiceCompatibility.Evaluate(
+            expectedPath,
+            expectedPath,
+            "0.12.1",
+            "0.12.1",
+            oldSnapshot);
+        Assert(!oldProtocol.IsCompatible && oldProtocol.Code == "snapshot_version_mismatch",
+            "缺少版本、协议和 IoHealth 的旧快照被误判为兼容");
+
+        var compatible = MonitorServiceCompatibility.Evaluate(
+            expectedPath,
+            expectedPath,
+            "0.12.1",
+            "0.12.1",
+            currentSnapshot);
+        Assert(compatible.IsCompatible && compatible.Code == "compatible",
+            "路径、文件版本、快照版本、协议与 IoHealth 全部匹配时仍未通过验证");
     }
 
     private static int VerifyDatabaseCopy(string databasePath)

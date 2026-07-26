@@ -10,6 +10,7 @@ using System.Threading;
 using System.Windows;
 using System.Windows.Threading;
 using StorageGuardianPet.AboutUI;
+using StorageGuardianPet.Core;
 using StorageGuardianPet.Core.Services;
 using StorageGuardianPet.DiskDetailsUI;
 using StorageGuardianPet.HistoryUI;
@@ -568,7 +569,7 @@ public partial class App : System.Windows.Application
             var logPath = Path.Combine(logDirectory, "startup-error.log");
             File.AppendAllText(
                 logPath,
-                $"[{BeijingTime.Now:O}] Version 0.12.0{Environment.NewLine}" +
+                $"[{BeijingTime.Now:O}] Version {ProjectIdentity.Version}{Environment.NewLine}" +
                 exception + Environment.NewLine + Environment.NewLine);
         }
         catch

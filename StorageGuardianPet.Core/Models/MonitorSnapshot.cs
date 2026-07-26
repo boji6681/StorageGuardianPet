@@ -17,7 +17,9 @@ public sealed record MonitorSnapshot(
     string StatusMessage,
     IReadOnlyList<VolumeIoSnapshot> Volumes,
     IReadOnlyList<PhysicalDiskIoSnapshot>? PhysicalDisks = null,
-    IoMonitorHealthSnapshot? IoHealth = null)
+    IoMonitorHealthSnapshot? IoHealth = null,
+    int ProtocolVersion = 0,
+    string? ServiceVersion = null)
 {
     public static MonitorSnapshot Unavailable(string code, string message) =>
         new(

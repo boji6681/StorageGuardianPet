@@ -5,6 +5,7 @@
 // Project identity: SGP-2026-BOJI6681
 
 using System.Management;
+using StorageGuardianPet.Core;
 using StorageGuardianPet.Core.Models;
 using StorageGuardianPet.Core.Services;
 using StorageGuardianPet.Database;
@@ -513,7 +514,9 @@ internal sealed class MonitorRuntime : IAsyncDisposable
         return snapshot with
         {
             Volumes = enriched,
-            PhysicalDisks = physicalDisks
+            PhysicalDisks = physicalDisks,
+            ProtocolVersion = MonitorProtocol.CurrentVersion,
+            ServiceVersion = ProjectIdentity.Version
         };
     }
 

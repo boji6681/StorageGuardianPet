@@ -496,9 +496,20 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
         get
         {
             var health = _monitorSnapshot.IoHealth;
-            if (!_monitorSnapshot.IsMonitoring || health is null)
+            if (!_monitorSnapshot.IsMonitoring)
             {
                 return "采集校验：等待监控服务";
+            }
+
+            if (_monitorSnapshot.ProtocolVersion < MonitorProtocol.CurrentVersion ||
+                string.IsNullOrWhiteSpace(_monitorSnapshot.ServiceVersion))
+            {
+                return "采集校验：监控服务版本过旧";
+            }
+
+            if (health is null)
+            {
+                return "采集校验：健康数据未就绪";
             }
 
             if (health.EtwEventsLost > 0)
@@ -523,6 +534,13 @@ public sealed class PetViewModel : INotifyPropertyChanged, IDisposable
         get
         {
             var health = _monitorSnapshot.IoHealth;
+            if (_monitorSnapshot.IsMonitoring &&
+                (_monitorSnapshot.ProtocolVersion < MonitorProtocol.CurrentVersion ||
+                 string.IsNullOrWhiteSpace(_monitorSnapshot.ServiceVersion)))
+            {
+                return "检测到旧版后台监控服务，主程序将自动请求管理员权限完成升级。";
+            }
+
             if (health is null)
             {
                 return "尚未收到采集健康信息。";
